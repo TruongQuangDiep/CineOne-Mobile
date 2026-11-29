@@ -27,8 +27,10 @@ data class BookingUiState(
     val seatPrice: Long = 0L,
     val foodPrice: Long = 0L,
     val foodSummary: String = "",
+    val foodCart: Map<Long, Int> = emptyMap(),
     val availableVouchers: List<Voucher> = emptyList(),
     val selectedVoucher: Voucher? = null,
+    val appliedVoucherCode: String? = null,
     val voucherCodeInput: String = "",
     val discountAmount: Long = 0L,
     val createdBooking: Booking? = null,
@@ -55,7 +57,8 @@ class BookingViewModel(
         seatNames: String,
         seatPrice: Long,
         foodPrice: Long,
-        foodSummary: String
+        foodSummary: String,
+        foodCart: Map<Long, Int>
     ) {
         _uiState.value = _uiState.value.copy(
             showtimeId = showtimeId,
@@ -65,7 +68,8 @@ class BookingViewModel(
             seatNames = seatNames,
             seatPrice = seatPrice,
             foodPrice = foodPrice,
-            foodSummary = foodSummary
+            foodSummary = foodSummary,
+            foodCart = foodCart
         )
         loadVouchers()
 
@@ -116,6 +120,7 @@ class BookingViewModel(
                             isLoading = false,
                             voucherCodeInput = appliedCode, // <-- 1. Tự động điền mã voucher vào ô nhập
                             selectedVoucher = matched,
+                            appliedVoucherCode = appliedCode,
                             discountAmount = discount,
                             voucherMessage = "Đã giảm ${String.format("%,d", discount)}đ",
                             errorMessage = null
@@ -127,6 +132,7 @@ class BookingViewModel(
                             errorMessage = null,
                             voucherMessage = res.message,
                             selectedVoucher = null,
+                            appliedVoucherCode = null,
                             discountAmount = 0L
                         )
                     }
@@ -139,6 +145,7 @@ class BookingViewModel(
     fun removeVoucher() {
         _uiState.value = _uiState.value.copy(
             selectedVoucher = null,
+            appliedVoucherCode = null,
             voucherCodeInput = "",
             discountAmount = 0L,
             voucherMessage = null
@@ -161,7 +168,8 @@ class BookingViewModel(
                 subtotal = state.subtotal,
                 discountAmount = state.discountAmount,
                 totalAmount = state.finalAmount,
-                voucherCode = state.selectedVoucher?.code ?: state.voucherCodeInput.ifBlank { null }
+                voucherCode = state.appliedVoucherCode,
+                foodCart = state.foodCart
             ).collect { res ->
                 when (res) {
                     is Resource.Success -> {

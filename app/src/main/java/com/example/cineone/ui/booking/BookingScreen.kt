@@ -44,6 +44,7 @@ fun BookingScreen(
     seatPrice: Long,
     foodPrice: Long,
     foodSummary: String,
+    foodCart: Map<Long, Int>,
     viewModel: BookingViewModel = viewModel(factory = BookingViewModel.Factory)
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -67,7 +68,8 @@ fun BookingScreen(
             seatNames = seatNames,
             seatPrice = seatPrice,
             foodPrice = foodPrice,
-            foodSummary = foodSummary
+            foodSummary = foodSummary,
+            foodCart = foodCart
         )
     }
 
@@ -113,7 +115,7 @@ fun BookingScreen(
                                     Screen.Payment.createRoute(
                                         bookingId = booking.bookingId,
                                         bookingCode = booking.bookingCode,
-                                        amount = uiState.finalAmount,
+                                        amount = booking.totalAmount,
                                         movieTitle = uiState.movieTitle
                                     )
                                 )

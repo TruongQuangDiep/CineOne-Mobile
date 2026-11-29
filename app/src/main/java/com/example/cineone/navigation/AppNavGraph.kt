@@ -402,7 +402,8 @@ fun AppNavGraph(
                 navArgument("seatNames") { type = NavType.StringType; defaultValue = "" },
                 navArgument("seatPrice") { type = NavType.LongType; defaultValue = 0L },
                 navArgument("foodPrice") { type = NavType.LongType; defaultValue = 0L },
-                navArgument("foodSummary") { type = NavType.StringType; defaultValue = "" }
+                navArgument("foodSummary") { type = NavType.StringType; defaultValue = "" },
+                navArgument("foodCart") { type = NavType.StringType; defaultValue = "" }
             )
         ) { backStackEntry ->
             val showtimeId = backStackEntry.arguments?.getLong("showtimeId") ?: 0L
@@ -414,6 +415,13 @@ fun AppNavGraph(
             val seatPrice = backStackEntry.arguments?.getLong("seatPrice") ?: 0L
             val foodPrice = backStackEntry.arguments?.getLong("foodPrice") ?: 0L
             val foodSummary = backStackEntry.arguments?.getString("foodSummary") ?: ""
+            val foodCart = backStackEntry.arguments?.getString("foodCart").orEmpty()
+                .split(',').mapNotNull { line ->
+                    val parts = line.split(':', limit = 2)
+                    val id = parts.first().toLongOrNull() ?: return@mapNotNull null
+                    val quantity = parts.getOrNull(1)?.toIntOrNull() ?: return@mapNotNull null
+                    id to quantity
+                }.toMap()
 
             BookingScreen(
                 navController = navController,
@@ -425,7 +433,8 @@ fun AppNavGraph(
                 seatNames = seatNames,
                 seatPrice = seatPrice,
                 foodPrice = foodPrice,
-                foodSummary = foodSummary
+                foodSummary = foodSummary,
+                foodCart = foodCart
             )
         }
 

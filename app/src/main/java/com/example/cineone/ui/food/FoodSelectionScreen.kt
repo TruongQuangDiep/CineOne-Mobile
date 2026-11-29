@@ -145,7 +145,8 @@ fun FoodSelectionScreen(
                                     seatNames = seatNames,
                                     seatPrice = seatPrice.toLong(),
                                     foodPrice = uiState.foodTotalPrice.toLong(),
-                                    foodSummary = fnbSummary
+                                    foodSummary = fnbSummary,
+                                    foodCart = uiState.cartItems
                                 )
                             )
                         },
