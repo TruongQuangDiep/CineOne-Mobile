@@ -104,7 +104,7 @@ sealed class Screen(val route: String) {
         ) = "food_selection/$cinemaId?showtimeId=$showtimeId&movieTitle=$movieTitle&cinemaName=$cinemaName&startTime=$startTime&seatNames=$seatNames&seatPrice=$seatPrice"
     }
 
-    object Booking : Screen("booking/{showtimeId}?cinemaId={cinemaId}&movieTitle={movieTitle}&cinemaName={cinemaName}&startTime={startTime}&seatNames={seatNames}&seatPrice={seatPrice}&foodPrice={foodPrice}&foodSummary={foodSummary}") {
+    object Booking : Screen("booking/{showtimeId}?cinemaId={cinemaId}&movieTitle={movieTitle}&cinemaName={cinemaName}&startTime={startTime}&seatNames={seatNames}&seatPrice={seatPrice}&foodPrice={foodPrice}&foodSummary={foodSummary}&foodCart={foodCart}") {
         fun createRoute(
             showtimeId: Long,
             cinemaId: Long = 0L,
@@ -114,8 +114,10 @@ sealed class Screen(val route: String) {
             seatNames: String = "",
             seatPrice: Long = 0L,
             foodPrice: Long = 0L,
-            foodSummary: String = ""
-        ) = "booking/$showtimeId?cinemaId=$cinemaId&movieTitle=${encodeParam(movieTitle)}&cinemaName=${encodeParam(cinemaName)}&startTime=${encodeParam(startTime)}&seatNames=${encodeParam(seatNames)}&seatPrice=$seatPrice&foodPrice=$foodPrice&foodSummary=${encodeParam(foodSummary)}"
+            foodSummary: String = "",
+            foodCart: Map<Long, Int> = emptyMap()
+        ) = "booking/$showtimeId?cinemaId=$cinemaId&movieTitle=${encodeParam(movieTitle)}&cinemaName=${encodeParam(cinemaName)}&startTime=${encodeParam(startTime)}&seatNames=${encodeParam(seatNames)}&seatPrice=$seatPrice&foodPrice=$foodPrice&foodSummary=${encodeParam(foodSummary)}" +
+            "&foodCart=${encodeParam(foodCart.entries.joinToString(",") { "${it.key}:${it.value}" })}"
     }
 
     object Payment : Screen("payment/{bookingId}?bookingCode={bookingCode}&amount={amount}&movieTitle={movieTitle}") {

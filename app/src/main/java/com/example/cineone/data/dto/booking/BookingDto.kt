@@ -16,9 +16,13 @@ data class BookingDto(
 @Serializable
 data class CreateBookingRequestDto(
     val showtimeId: Long,
+    val fnbItems: List<BookingFnbLineDto>,
     val seatIds: List<Long> = emptyList(),
     val subtotal: Long = 0L,
     val discountAmount: Long = 0L,
     val totalAmount: Long = 0L,
     val voucherCode: String? = null
 )
+
+@Serializable
+data class BookingFnbLineDto(val fnbId: Long, val quantity: Int)

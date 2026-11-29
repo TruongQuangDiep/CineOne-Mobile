@@ -11,6 +11,7 @@ interface BookingRepository {
         subtotal: Long = 0L,
         discountAmount: Long = 0L,
         totalAmount: Long = 0L,
-        voucherCode: String? = null
+        voucherCode: String? = null,
+        foodCart: Map<Long, Int> = emptyMap()
     ): Flow<Resource<Booking>>
 }

@@ -47,6 +47,7 @@ fun BookingScreen(
     seatPrice: Long,
     foodPrice: Long,
     foodSummary: String,
+    foodCart: Map<Long, Int>,
     viewModel: BookingViewModel = viewModel(factory = BookingViewModel.Factory)
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -80,7 +81,8 @@ fun BookingScreen(
             seatNames = seatNames,
             seatPrice = seatPrice,
             foodPrice = foodPrice,
-            foodSummary = foodSummary
+            foodSummary = foodSummary,
+            foodCart = foodCart
         )
     }
 

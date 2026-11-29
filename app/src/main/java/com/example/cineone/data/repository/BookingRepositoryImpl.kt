@@ -1,6 +1,7 @@
 package com.example.cineone.data.repository
 
 import com.example.cineone.core.common.Resource
+import com.example.cineone.data.dto.booking.BookingFnbLineDto
 import com.example.cineone.data.dto.booking.CreateBookingRequestDto
 import com.example.cineone.data.mapper.toDomain
 import com.example.cineone.data.remote.booking.BookingApi
@@ -17,12 +18,14 @@ class BookingRepositoryImpl(private val bookingApi: BookingApi) : BookingReposit
         subtotal: Long,
         discountAmount: Long,
         totalAmount: Long,
-        voucherCode: String?
+        voucherCode: String?,
+        foodCart: Map<Long, Int>
     ): Flow<Resource<Booking>> = flow {
         emit(Resource.Loading)
         try {
             val request = CreateBookingRequestDto(
                 showtimeId = showtimeId,
+                fnbItems = foodCart.map { (id, quantity) -> BookingFnbLineDto(id, quantity) },
                 seatIds = seatIds,
                 subtotal = subtotal,
                 discountAmount = discountAmount,
