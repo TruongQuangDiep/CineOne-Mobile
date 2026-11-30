@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets
 import java.text.Normalizer
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.atan2
@@ -51,6 +52,156 @@ enum class TimeSlotFilter(
         fun fromCode(code: String?): TimeSlotFilter {
             if (code.isNullOrBlank()) return ALL
             return entries.firstOrNull { it.name.equals(code.trim(), ignoreCase = true) } ?: ALL
+        }
+    }
+}
+
+data class ExactTimeRangeFilter(
+    val from: String? = null,
+    val to: String? = null,
+    val startDayOffset: Int? = null,
+    val endDayOffset: Int? = null,
+    val startInclusive: Boolean? = null,
+    val endInclusive: Boolean? = null
+) {
+    fun hasBounds(): Boolean = !from.isNullOrBlank() || !to.isNullOrBlank()
+
+    fun displayLabel(): String? {
+        val cleanFrom = from?.trim()?.ifBlank { null }
+        val cleanTo = to?.trim()?.ifBlank { null }
+        return when {
+            cleanFrom != null && cleanTo != null -> "$cleanFrom - $cleanTo"
+            cleanFrom != null -> if (startInclusive == false) "Sau $cleanFrom" else "Từ $cleanFrom"
+            cleanTo != null -> if (endInclusive == false) "Trước $cleanTo" else "Đến $cleanTo"
+            else -> null
+        }
+    }
+
+    fun relevantDates(targetDate: String): List<String> {
+        val baseDate = runCatching { LocalDate.parse(targetDate.trim().take(10)) }.getOrNull()
+            ?: return listOfNotNull(targetDate.takeIf { it.isNotBlank() })
+
+        if (!hasBounds()) return listOf(baseDate.toString())
+
+        val fromTime = parseLocalTime(from)
+        val toTime = parseLocalTime(to)
+        val resolvedStartOffset = startDayOffset ?: 0
+        val resolvedEndOffset = endDayOffset ?: when {
+            fromTime != null && toTime != null && toTime.isBefore(fromTime) -> resolvedStartOffset + 1
+            else -> resolvedStartOffset
+        }
+
+        val effectiveEndOffset = if (
+            toTime == LocalTime.MIDNIGHT &&
+            endInclusive == false &&
+            resolvedEndOffset > resolvedStartOffset
+        ) {
+            resolvedEndOffset - 1
+        } else {
+            resolvedEndOffset
+        }
+
+        val (minOffset, maxOffset) = when {
+            fromTime != null && toTime != null ->
+                minOf(resolvedStartOffset, effectiveEndOffset) to maxOf(resolvedStartOffset, effectiveEndOffset)
+            fromTime != null ->
+                minOf(0, resolvedStartOffset) to maxOf(0, resolvedStartOffset)
+            toTime != null ->
+                minOf(0, effectiveEndOffset) to maxOf(0, effectiveEndOffset)
+            else -> 0 to 0
+        }
+
+        return (minOffset..maxOffset).map { baseDate.plusDays(it.toLong()).toString() }.distinct()
+    }
+
+    fun matches(isoDateTime: String?, targetDate: String?): Boolean {
+        if (!hasBounds()) return true
+        val showtimeDt = parseShowtimeDateTime(isoDateTime, targetDate) ?: return false
+
+        val baseDate = targetDate?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { LocalDate.parse(it.trim().take(10)) }.getOrNull() }
+            ?: showtimeDt.toLocalDate()
+
+        val fromTime = parseLocalTime(from)
+        val toTime = parseLocalTime(to)
+
+        val resolvedStartOffset = startDayOffset ?: 0
+        val resolvedEndOffset = endDayOffset ?: when {
+            fromTime != null && toTime != null && toTime.isBefore(fromTime) -> resolvedStartOffset + 1
+            else -> resolvedStartOffset
+        }
+
+        val startBound = fromTime?.let { baseDate.plusDays(resolvedStartOffset.toLong()).atTime(it) }
+        val endBound = toTime?.let { baseDate.plusDays(resolvedEndOffset.toLong()).atTime(it) }
+
+        val startInc = startInclusive ?: true
+        val endInc = endInclusive ?: true
+
+        val matchesStart = if (startBound != null) {
+            if (startInc) !showtimeDt.isBefore(startBound) else showtimeDt.isAfter(startBound)
+        } else {
+            true
+        }
+
+        val matchesEnd = if (endBound != null) {
+            if (endInc) !showtimeDt.isAfter(endBound) else showtimeDt.isBefore(endBound)
+        } else {
+            true
+        }
+
+        return matchesStart && matchesEnd
+    }
+
+    companion object {
+        fun fromParams(
+            timeFrom: String? = null,
+            timeTo: String? = null,
+            startDayOffset: String? = null,
+            endDayOffset: String? = null,
+            startInclusive: String? = null,
+            endInclusive: String? = null
+        ): ExactTimeRangeFilter? {
+            val cleanFrom = timeFrom?.trim()?.ifBlank { null }
+            val cleanTo = timeTo?.trim()?.ifBlank { null }
+            if (cleanFrom == null && cleanTo == null) return null
+            return ExactTimeRangeFilter(
+                from = cleanFrom,
+                to = cleanTo,
+                startDayOffset = startDayOffset?.trim()?.toIntOrNull(),
+                endDayOffset = endDayOffset?.trim()?.toIntOrNull(),
+                startInclusive = startInclusive?.trim()?.toBooleanStrictOrNull(),
+                endInclusive = endInclusive?.trim()?.toBooleanStrictOrNull()
+            )
+        }
+
+        private fun parseLocalTime(raw: String?): LocalTime? {
+            if (raw.isNullOrBlank()) return null
+            val parts = raw.trim().split(":")
+            if (parts.size < 2) return null
+            val hour = parts[0].trim().toIntOrNull() ?: return null
+            val minute = parts[1].trim().take(2).toIntOrNull() ?: return null
+            if (hour !in 0..23 || minute !in 0..59) return null
+            return LocalTime.of(hour, minute)
+        }
+
+        private fun parseShowtimeDateTime(isoDateTime: String?, fallbackDate: String?): LocalDateTime? {
+            if (isoDateTime.isNullOrBlank()) return null
+            val trimmed = isoDateTime.trim()
+            runCatching {
+                return LocalDateTime.parse(trimmed, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+            }
+            if (trimmed.length >= 16 && trimmed.contains("T")) {
+                runCatching {
+                    val datePart = LocalDate.parse(trimmed.substring(0, 10))
+                    val timePart = parseLocalTime(trimmed.substring(11, 16)) ?: return null
+                    return datePart.atTime(timePart)
+                }
+            }
+            val timeOnly = parseLocalTime(DateTimeUtils.formatTime(trimmed)) ?: return null
+            val date = fallbackDate?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { LocalDate.parse(it.trim().take(10)) }.getOrNull() }
+                ?: return null
+            return date.atTime(timeOnly)
         }
     }
 }

@@ -24,7 +24,7 @@ sealed class Screen(val route: String) {
     }
 
     object MovieSearch : Screen(
-        "movie_search?query={query}&tab={tab}&locationMode={locationMode}&city={city}&genre={genre}&date={date}&timeSlot={timeSlot}"
+        "movie_search?query={query}&tab={tab}&locationMode={locationMode}&city={city}&genre={genre}&date={date}&timeSlot={timeSlot}&timeFrom={timeFrom}&timeTo={timeTo}&startDayOffset={startDayOffset}&endDayOffset={endDayOffset}&startInclusive={startInclusive}&endInclusive={endInclusive}"
     ) {
         fun createRoute(
             query: String = "",
@@ -33,34 +33,62 @@ sealed class Screen(val route: String) {
             city: String = "",
             genre: String = "",
             date: String = "",
-            timeSlot: String = "ALL"
+            timeSlot: String = "ALL",
+            timeFrom: String = "",
+            timeTo: String = "",
+            startDayOffset: Int? = null,
+            endDayOffset: Int? = null,
+            startInclusive: Boolean? = null,
+            endInclusive: Boolean? = null
         ): String {
             val encodedQuery = encodeParam(query)
-            if (city.isEmpty() && genre.isEmpty() && date.isEmpty() && timeSlot == "ALL") {
+            val hasExactTime = timeFrom.isNotBlank() || timeTo.isNotBlank()
+            if (city.isEmpty() && genre.isEmpty() && date.isEmpty() && timeSlot == "ALL" && !hasExactTime) {
                 return "movie_search?query=$encodedQuery&tab=$tab&locationMode=$locationMode"
             }
             val encodedCity = encodeParam(city)
             val encodedGenre = encodeParam(genre)
-            return "movie_search?query=$encodedQuery&tab=$tab&locationMode=$locationMode&city=$encodedCity&genre=$encodedGenre&date=$date&timeSlot=$timeSlot"
+            val base = "movie_search?query=$encodedQuery&tab=$tab&locationMode=$locationMode&city=$encodedCity&genre=$encodedGenre&date=$date&timeSlot=$timeSlot"
+            if (!hasExactTime) return base
+            return "$base&timeFrom=${encodeParam(timeFrom)}&timeTo=${encodeParam(timeTo)}" +
+                "&startDayOffset=${startDayOffset?.toString().orEmpty()}" +
+                "&endDayOffset=${endDayOffset?.toString().orEmpty()}" +
+                "&startInclusive=${startInclusive?.toString().orEmpty()}" +
+                "&endInclusive=${endInclusive?.toString().orEmpty()}"
         }
     }
 
     object CinemaList : Screen("cinema_list")
 
-    object CinemaDetail : Screen("cinema_detail/{cinemaId}?cinemaName={cinemaName}&date={date}&timeSlot={timeSlot}") {
+    object CinemaDetail : Screen(
+        "cinema_detail/{cinemaId}?cinemaName={cinemaName}&date={date}&timeSlot={timeSlot}&timeFrom={timeFrom}&timeTo={timeTo}&startDayOffset={startDayOffset}&endDayOffset={endDayOffset}&startInclusive={startInclusive}&endInclusive={endInclusive}"
+    ) {
         fun createRoute(
             cinemaId: Long,
             cinemaName: String = "",
             date: String = "",
-            timeSlot: String = "ALL"
+            timeSlot: String = "ALL",
+            timeFrom: String = "",
+            timeTo: String = "",
+            startDayOffset: Int? = null,
+            endDayOffset: Int? = null,
+            startInclusive: Boolean? = null,
+            endInclusive: Boolean? = null
         ): String {
             val encodedName = encodeParam(cinemaName)
-            return "cinema_detail/$cinemaId?cinemaName=$encodedName&date=$date&timeSlot=$timeSlot"
+            val base = "cinema_detail/$cinemaId?cinemaName=$encodedName&date=$date&timeSlot=$timeSlot"
+            val hasExactTime = timeFrom.isNotBlank() || timeTo.isNotBlank()
+            if (!hasExactTime) return base
+            return "$base&timeFrom=${encodeParam(timeFrom)}&timeTo=${encodeParam(timeTo)}" +
+                "&startDayOffset=${startDayOffset?.toString().orEmpty()}" +
+                "&endDayOffset=${endDayOffset?.toString().orEmpty()}" +
+                "&startInclusive=${startInclusive?.toString().orEmpty()}" +
+                "&endInclusive=${endInclusive?.toString().orEmpty()}"
         }
     }
 
     object Showtime : Screen(
-        "showtime/{movieId}?movieTitle={movieTitle}&date={date}&timeSlot={timeSlot}&locationMode={locationMode}&city={city}&brand={brand}"
+        "showtime/{movieId}?movieTitle={movieTitle}&date={date}&timeSlot={timeSlot}&locationMode={locationMode}&city={city}&brand={brand}&timeFrom={timeFrom}&timeTo={timeTo}&startDayOffset={startDayOffset}&endDayOffset={endDayOffset}&startInclusive={startInclusive}&endInclusive={endInclusive}"
     ) {
         fun createRoute(
             movieId: Long,
@@ -69,15 +97,28 @@ sealed class Screen(val route: String) {
             timeSlot: String = "ALL",
             locationMode: String = "NONE",
             city: String = "",
-            brand: String = ""
+            brand: String = "",
+            timeFrom: String = "",
+            timeTo: String = "",
+            startDayOffset: Int? = null,
+            endDayOffset: Int? = null,
+            startInclusive: Boolean? = null,
+            endInclusive: Boolean? = null
         ): String {
-            if (date.isEmpty() && timeSlot == "ALL" && locationMode == "NONE" && city.isEmpty() && brand.isEmpty()) {
+            val hasExactTime = timeFrom.isNotBlank() || timeTo.isNotBlank()
+            if (date.isEmpty() && timeSlot == "ALL" && locationMode == "NONE" && city.isEmpty() && brand.isEmpty() && !hasExactTime) {
                 return "showtime/$movieId?movieTitle=$movieTitle"
             }
             val encodedTitle = encodeParam(movieTitle)
             val encodedCity = encodeParam(city)
             val encodedBrand = encodeParam(brand)
-            return "showtime/$movieId?movieTitle=$encodedTitle&date=$date&timeSlot=$timeSlot&locationMode=$locationMode&city=$encodedCity&brand=$encodedBrand"
+            val base = "showtime/$movieId?movieTitle=$encodedTitle&date=$date&timeSlot=$timeSlot&locationMode=$locationMode&city=$encodedCity&brand=$encodedBrand"
+            if (!hasExactTime) return base
+            return "$base&timeFrom=${encodeParam(timeFrom)}&timeTo=${encodeParam(timeTo)}" +
+                "&startDayOffset=${startDayOffset?.toString().orEmpty()}" +
+                "&endDayOffset=${endDayOffset?.toString().orEmpty()}" +
+                "&startInclusive=${startInclusive?.toString().orEmpty()}" +
+                "&endInclusive=${endInclusive?.toString().orEmpty()}"
         }
     }
 

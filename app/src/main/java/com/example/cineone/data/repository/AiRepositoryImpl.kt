@@ -244,11 +244,10 @@ class AiRepositoryImpl(
             }
         }.getOrNull()
 
-        var mergedCriteria = if (remoteExtracted != null) {
-            remoteExtracted.mergeWith(localExtracted)
-        } else {
-            localExtracted
-        }
+        var mergedCriteria = mergeRemoteAndLocalCriteria(
+            remoteExtracted = remoteExtracted,
+            localExtracted = localExtracted
+        )
 
         val isClearTimeSlot = normalizedQuery.contains("tat ca khung gio") ||
             normalizedQuery.contains("moi khung gio") ||
@@ -271,6 +270,12 @@ class AiRepositoryImpl(
             if (isClearTimeSlot) {
                 mergedCriteria = mergedCriteria.copy(
                     timeSlot = TimeSlotFilter.ALL,
+                    timeFrom = null,
+                    timeTo = null,
+                    startDayOffset = null,
+                    endDayOffset = null,
+                    startInclusive = null,
+                    endInclusive = null,
                     timeRangeLabel = null
                 )
             }
@@ -376,15 +381,21 @@ class AiRepositoryImpl(
                 .thenByDescending { it.rating }
         )
 
-        // 3. Tải suất chiếu thực tế trong ngày targetDate
-        val showtimesForDate = loadShowtimesForDate(
-            date = targetDate,
-            specificMovieId = if (!effectiveCriteria.movieTitle.isNullOrBlank() && candidateMovies.size == 1) {
-                candidateMovies.first().movieId
-            } else {
-                null
+        // 3. Tải suất chiếu thực tế trong các ngày liên quan (bao gồm khoảng qua nửa đêm / offset âm)
+        val specificMovieId = if (!effectiveCriteria.movieTitle.isNullOrBlank() && candidateMovies.size == 1) {
+            candidateMovies.first().movieId
+        } else {
+            null
+        }
+        val queryDates = effectiveCriteria.relevantDates(targetDate)
+        val showtimesForDate = queryDates
+            .flatMap { queryDate ->
+                loadShowtimesForDate(
+                    date = queryDate,
+                    specificMovieId = specificMovieId
+                )
             }
-        )
+            .distinctBy { it.showtimeId }
 
         // Lọc suất chiếu theo khung giờ và rạp phù hợp
         val hasCinemaConstraint = effectiveCriteria.locationMode != LocationFilterMode.NONE ||
@@ -393,7 +404,7 @@ class AiRepositoryImpl(
             effectiveCriteria.cinemaName.isNotBlank()
 
         val slotFilteredShowtimes = showtimesForDate.filter { st ->
-            val matchesSlot = effectiveCriteria.timeSlot.matches(st.startTime)
+            val matchesSlot = effectiveCriteria.matchesShowtimeTime(st.startTime, targetDate)
             val matchesCinema = if (hasCinemaConstraint && cinemas.isNotEmpty()) {
                 val byId = matchingCinemaMap.containsKey(st.cinemaId)
                 val byBrandText = if (!byId && effectiveCriteria.brand.isNotBlank()) {
@@ -1445,6 +1456,46 @@ class AiRepositoryImpl(
             today.plusDays(2) -> "Ngày kia ($ddMm)"
             else -> ddMm
         }
+    }
+
+    internal fun mergeRemoteAndLocalCriteria(
+        remoteExtracted: AiExtractedCriteria?,
+        localExtracted: AiExtractedCriteria
+    ): AiExtractedCriteria {
+        if (remoteExtracted == null) return localExtracted
+
+        val merged = localExtracted.mergeWith(remoteExtracted)
+
+        if (remoteExtracted.requiresClarification) {
+            val question = remoteExtracted.clarificationQuestion?.takeIf { it.isNotBlank() }
+                ?: localExtracted.clarificationQuestion?.takeIf { it.isNotBlank() }
+                ?: "Bạn muốn xem khung giờ nào (sáng, chiều hay tối)?"
+            return merged.copy(
+                timeSlot = TimeSlotFilter.ALL,
+                timeFrom = null,
+                timeTo = null,
+                startDayOffset = null,
+                endDayOffset = null,
+                startInclusive = null,
+                endInclusive = null,
+                timeRangeLabel = null,
+                requiresClarification = true,
+                clarificationQuestion = question
+            )
+        }
+
+        val remoteHasTime = remoteExtracted.timeSlot != TimeSlotFilter.ALL ||
+            !remoteExtracted.timeFrom.isNullOrBlank() ||
+            !remoteExtracted.timeTo.isNullOrBlank()
+
+        if (!remoteHasTime && localExtracted.requiresClarification) {
+            return merged.copy(
+                requiresClarification = true,
+                clarificationQuestion = localExtracted.clarificationQuestion
+            )
+        }
+
+        return merged
     }
 
     private fun currentTimeFormatted(): String {

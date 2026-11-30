@@ -281,7 +281,13 @@ fun AssistantScreen(
                                         timeSlot = c.timeSlot.name,
                                         locationMode = c.locationMode.name,
                                         city = c.city,
-                                        brand = c.brand
+                                        brand = c.brand,
+                                        timeFrom = c.timeFrom.orEmpty(),
+                                        timeTo = c.timeTo.orEmpty(),
+                                        startDayOffset = c.startDayOffset,
+                                        endDayOffset = c.endDayOffset,
+                                        startInclusive = c.startInclusive,
+                                        endInclusive = c.endInclusive
                                     )
                                 )
                             },
@@ -299,7 +305,9 @@ fun AssistantScreen(
                             },
                             onOpenSearchWithCriteria = { criteria ->
                                 val targetTab = when {
-                                    !criteria.date.isNullOrBlank() || criteria.timeSlot.name != "ALL" ->
+                                    !criteria.date.isNullOrBlank() ||
+                                        criteria.timeSlot.name != "ALL" ||
+                                        criteria.hasExactTimeRange() ->
                                         SearchCategoryTab.SHOW_DATE.name
                                     !criteria.genre.isNullOrBlank() ->
                                         SearchCategoryTab.GENRE.name
@@ -318,7 +326,13 @@ fun AssistantScreen(
                                         city = criteria.city,
                                         genre = criteria.genre.orEmpty(),
                                         date = criteria.date.orEmpty(),
-                                        timeSlot = criteria.timeSlot.name
+                                        timeSlot = criteria.timeSlot.name,
+                                        timeFrom = criteria.timeFrom.orEmpty(),
+                                        timeTo = criteria.timeTo.orEmpty(),
+                                        startDayOffset = criteria.startDayOffset,
+                                        endDayOffset = criteria.endDayOffset,
+                                        startInclusive = criteria.startInclusive,
+                                        endInclusive = criteria.endInclusive
                                     )
                                 )
                             },
@@ -328,7 +342,13 @@ fun AssistantScreen(
                                         cinemaId = cinemaItem.cinemaId,
                                         cinemaName = cinemaItem.cinemaName,
                                         date = criteria?.date.orEmpty(),
-                                        timeSlot = criteria?.timeSlot?.name ?: "ALL"
+                                        timeSlot = criteria?.timeSlot?.name ?: "ALL",
+                                        timeFrom = criteria?.timeFrom.orEmpty(),
+                                        timeTo = criteria?.timeTo.orEmpty(),
+                                        startDayOffset = criteria?.startDayOffset,
+                                        endDayOffset = criteria?.endDayOffset,
+                                        startInclusive = criteria?.startInclusive,
+                                        endInclusive = criteria?.endInclusive
                                     )
                                 )
                             }

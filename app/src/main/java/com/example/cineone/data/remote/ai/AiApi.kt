@@ -15,16 +15,16 @@ import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 
-class AiApi(private val httpClient: HttpClient) {
+open class AiApi(private val httpClient: HttpClient) {
 
-    suspend fun askFaq(question: String): ApiResponseDto<FaqAnswerResponseDto> {
+    open suspend fun askFaq(question: String): ApiResponseDto<FaqAnswerResponseDto> {
         return httpClient.post(ApiConfig.Ai.FAQ) {
             contentType(ContentType.Application.Json)
             setBody(FaqQuestionRequestDto(question = question))
         }.body()
     }
 
-    suspend fun getMovieReviewSummary(movieId: Long): ApiResponseDto<ReviewSummaryResponseDto> {
+    open suspend fun getMovieReviewSummary(movieId: Long): ApiResponseDto<ReviewSummaryResponseDto> {
         return try {
             httpClient.get(ApiConfig.Ai.movieReviewSummary(movieId)).body()
         } catch (_: Exception) {
@@ -32,7 +32,7 @@ class AiApi(private val httpClient: HttpClient) {
         }
     }
 
-    suspend fun extractSearchCriteria(query: String): ApiResponseDto<AiSearchCriteriaResponseDto> {
+    open suspend fun extractSearchCriteria(query: String): ApiResponseDto<AiSearchCriteriaResponseDto> {
         return httpClient.post(ApiConfig.Ai.SEARCH_CRITERIA) {
             contentType(ContentType.Application.Json)
             setBody(AiSearchCriteriaRequestDto(query = query))

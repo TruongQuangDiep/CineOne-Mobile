@@ -88,7 +88,15 @@ data class AiTimeRangeDto(
     @SerialName("from")
     val from: String? = null,
     @SerialName("to")
-    val to: String? = null
+    val to: String? = null,
+    @SerialName("start_day_offset")
+    val startDayOffset: Int? = null,
+    @SerialName("end_day_offset")
+    val endDayOffset: Int? = null,
+    @SerialName("start_inclusive")
+    val startInclusive: Boolean? = null,
+    @SerialName("end_inclusive")
+    val endInclusive: Boolean? = null
 )
 
 @Serializable
