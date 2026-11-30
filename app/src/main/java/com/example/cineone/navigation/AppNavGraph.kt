@@ -219,6 +219,30 @@ fun AppNavGraph(
                 navArgument("timeSlot") {
                     type = NavType.StringType
                     defaultValue = "ALL"
+                },
+                navArgument("timeFrom") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("timeTo") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("startDayOffset") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("endDayOffset") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("startInclusive") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("endInclusive") {
+                    type = NavType.StringType
+                    defaultValue = ""
                 }
             )
         ) { backStackEntry ->
@@ -229,6 +253,12 @@ fun AppNavGraph(
             val genre = backStackEntry.arguments?.getString("genre") ?: ""
             val date = backStackEntry.arguments?.getString("date") ?: ""
             val timeSlot = backStackEntry.arguments?.getString("timeSlot") ?: "ALL"
+            val timeFrom = backStackEntry.arguments?.getString("timeFrom") ?: ""
+            val timeTo = backStackEntry.arguments?.getString("timeTo") ?: ""
+            val startDayOffset = backStackEntry.arguments?.getString("startDayOffset") ?: ""
+            val endDayOffset = backStackEntry.arguments?.getString("endDayOffset") ?: ""
+            val startInclusive = backStackEntry.arguments?.getString("startInclusive") ?: ""
+            val endInclusive = backStackEntry.arguments?.getString("endInclusive") ?: ""
             MovieSearchScreen(
                 navController = navController,
                 initialQuery = query,
@@ -237,7 +267,13 @@ fun AppNavGraph(
                 initialCity = city,
                 initialGenre = genre,
                 initialDate = date,
-                initialTimeSlot = timeSlot
+                initialTimeSlot = timeSlot,
+                initialTimeFrom = timeFrom,
+                initialTimeTo = timeTo,
+                initialStartDayOffset = startDayOffset,
+                initialEndDayOffset = endDayOffset,
+                initialStartInclusive = startInclusive,
+                initialEndInclusive = endInclusive
             )
         }
 
@@ -261,6 +297,30 @@ fun AppNavGraph(
                 navArgument("timeSlot") {
                     type = NavType.StringType
                     defaultValue = "ALL"
+                },
+                navArgument("timeFrom") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("timeTo") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("startDayOffset") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("endDayOffset") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("startInclusive") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("endInclusive") {
+                    type = NavType.StringType
+                    defaultValue = ""
                 }
             )
         ) { backStackEntry ->
@@ -268,12 +328,24 @@ fun AppNavGraph(
             val cinemaName = backStackEntry.arguments?.getString("cinemaName") ?: ""
             val date = backStackEntry.arguments?.getString("date") ?: ""
             val timeSlot = backStackEntry.arguments?.getString("timeSlot") ?: "ALL"
+            val timeFrom = backStackEntry.arguments?.getString("timeFrom") ?: ""
+            val timeTo = backStackEntry.arguments?.getString("timeTo") ?: ""
+            val startDayOffset = backStackEntry.arguments?.getString("startDayOffset") ?: ""
+            val endDayOffset = backStackEntry.arguments?.getString("endDayOffset") ?: ""
+            val startInclusive = backStackEntry.arguments?.getString("startInclusive") ?: ""
+            val endInclusive = backStackEntry.arguments?.getString("endInclusive") ?: ""
             CinemaDetailScreen(
                 navController = navController,
                 cinemaId = cinemaId,
                 cinemaName = cinemaName,
                 initialDate = date,
-                initialTimeSlot = timeSlot
+                initialTimeSlot = timeSlot,
+                initialTimeFrom = timeFrom,
+                initialTimeTo = timeTo,
+                initialStartDayOffset = startDayOffset,
+                initialEndDayOffset = endDayOffset,
+                initialStartInclusive = startInclusive,
+                initialEndInclusive = endInclusive
             )
         }
 
@@ -305,6 +377,30 @@ fun AppNavGraph(
                 navArgument("brand") {
                     type = NavType.StringType
                     defaultValue = ""
+                },
+                navArgument("timeFrom") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("timeTo") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("startDayOffset") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("endDayOffset") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("startInclusive") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("endInclusive") {
+                    type = NavType.StringType
+                    defaultValue = ""
                 }
             )
         ) { backStackEntry ->
@@ -315,6 +411,12 @@ fun AppNavGraph(
             val locationMode = backStackEntry.arguments?.getString("locationMode") ?: "NONE"
             val city = backStackEntry.arguments?.getString("city") ?: ""
             val brand = backStackEntry.arguments?.getString("brand") ?: ""
+            val timeFrom = backStackEntry.arguments?.getString("timeFrom") ?: ""
+            val timeTo = backStackEntry.arguments?.getString("timeTo") ?: ""
+            val startDayOffset = backStackEntry.arguments?.getString("startDayOffset") ?: ""
+            val endDayOffset = backStackEntry.arguments?.getString("endDayOffset") ?: ""
+            val startInclusive = backStackEntry.arguments?.getString("startInclusive") ?: ""
+            val endInclusive = backStackEntry.arguments?.getString("endInclusive") ?: ""
             ShowtimeScreen(
                 navController = navController,
                 movieId = movieId,
@@ -323,7 +425,13 @@ fun AppNavGraph(
                 initialTimeSlot = timeSlot,
                 initialLocationMode = locationMode,
                 initialCity = city,
-                initialBrand = brand
+                initialBrand = brand,
+                initialTimeFrom = timeFrom,
+                initialTimeTo = timeTo,
+                initialStartDayOffset = startDayOffset,
+                initialEndDayOffset = endDayOffset,
+                initialStartInclusive = startInclusive,
+                initialEndInclusive = endInclusive
             )
         }
 

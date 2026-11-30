@@ -42,6 +42,12 @@ fun CinemaDetailScreen(
     cinemaName: String = "",
     initialDate: String = "",
     initialTimeSlot: String = "ALL",
+    initialTimeFrom: String = "",
+    initialTimeTo: String = "",
+    initialStartDayOffset: String = "",
+    initialEndDayOffset: String = "",
+    initialStartInclusive: String = "",
+    initialEndInclusive: String = "",
     viewModel: CinemaViewModel = viewModel(factory = CinemaViewModel.Factory)
 ) {
     val uiState by viewModel.detailUiState.collectAsState()
@@ -52,13 +58,29 @@ fun CinemaDetailScreen(
     }
 
     var hasInitialized by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(cinemaId, initialDate, initialTimeSlot) {
+    LaunchedEffect(
+        cinemaId,
+        initialDate,
+        initialTimeSlot,
+        initialTimeFrom,
+        initialTimeTo,
+        initialStartDayOffset,
+        initialEndDayOffset,
+        initialStartInclusive,
+        initialEndInclusive
+    ) {
         if (!hasInitialized) {
             hasInitialized = true
             viewModel.initCinemaDetail(
                 cinemaId = cinemaId,
                 initialDate = initialDate,
-                initialTimeSlotCode = initialTimeSlot
+                initialTimeSlotCode = initialTimeSlot,
+                initialTimeFrom = initialTimeFrom,
+                initialTimeTo = initialTimeTo,
+                initialStartDayOffset = initialStartDayOffset,
+                initialEndDayOffset = initialEndDayOffset,
+                initialStartInclusive = initialStartInclusive,
+                initialEndInclusive = initialEndInclusive
             )
         }
     }

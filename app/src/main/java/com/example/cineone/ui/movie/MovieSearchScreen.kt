@@ -65,6 +65,12 @@ fun MovieSearchScreen(
     initialGenre: String = "",
     initialDate: String = "",
     initialTimeSlot: String = "ALL",
+    initialTimeFrom: String = "",
+    initialTimeTo: String = "",
+    initialStartDayOffset: String = "",
+    initialEndDayOffset: String = "",
+    initialStartInclusive: String = "",
+    initialEndInclusive: String = "",
     viewModel: MovieViewModel = viewModel(factory = MovieViewModel.Factory)
 ) {
     val uiState by viewModel.searchUiState.collectAsState()
@@ -96,7 +102,21 @@ fun MovieSearchScreen(
     }
 
     var hasInitialized by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(initialQuery, initialTab, initialLocationMode, initialCity, initialGenre, initialDate, initialTimeSlot) {
+    LaunchedEffect(
+        initialQuery,
+        initialTab,
+        initialLocationMode,
+        initialCity,
+        initialGenre,
+        initialDate,
+        initialTimeSlot,
+        initialTimeFrom,
+        initialTimeTo,
+        initialStartDayOffset,
+        initialEndDayOffset,
+        initialStartInclusive,
+        initialEndInclusive
+    ) {
         if (!hasInitialized) {
             hasInitialized = true
             viewModel.initSearchScreen(
@@ -107,6 +127,12 @@ fun MovieSearchScreen(
                 initialGenre = initialGenre,
                 initialDate = initialDate,
                 initialTimeSlot = initialTimeSlot,
+                initialTimeFrom = initialTimeFrom,
+                initialTimeTo = initialTimeTo,
+                initialStartDayOffset = initialStartDayOffset,
+                initialEndDayOffset = initialEndDayOffset,
+                initialStartInclusive = initialStartInclusive,
+                initialEndInclusive = initialEndInclusive,
                 context = context
             )
         }
@@ -420,12 +446,19 @@ fun MovieSearchScreen(
                                 cinemas = uiState.filteredCinemas,
                                 visibleCount = uiState.visibleCinemaCount,
                                 onCinemaViewClick = { item ->
+                                    val exact = uiState.exactTimeRange
                                     navController?.navigate(
                                         Screen.CinemaDetail.createRoute(
                                             cinemaId = item.cinema.cinemaId,
                                             cinemaName = item.cinema.name,
                                             date = uiState.selectedDate,
-                                            timeSlot = uiState.selectedTimeSlot.name
+                                            timeSlot = uiState.selectedTimeSlot.name,
+                                            timeFrom = exact?.from.orEmpty(),
+                                            timeTo = exact?.to.orEmpty(),
+                                            startDayOffset = exact?.startDayOffset,
+                                            endDayOffset = exact?.endDayOffset,
+                                            startInclusive = exact?.startInclusive,
+                                            endInclusive = exact?.endInclusive
                                         )
                                     )
                                 },
@@ -441,6 +474,7 @@ fun MovieSearchScreen(
                                     navController?.navigate(Screen.MovieDetail.createRoute(movie.movieId))
                                 },
                                 onBookMovieClick = { movie ->
+                                    val exact = uiState.exactTimeRange
                                     navController?.navigate(
                                         Screen.Showtime.createRoute(
                                             movieId = movie.movieId,
@@ -448,7 +482,13 @@ fun MovieSearchScreen(
                                             date = uiState.selectedDate,
                                             timeSlot = uiState.selectedTimeSlot.name,
                                             locationMode = uiState.locationMode.name,
-                                            city = uiState.selectedCity
+                                            city = uiState.selectedCity,
+                                            timeFrom = exact?.from.orEmpty(),
+                                            timeTo = exact?.to.orEmpty(),
+                                            startDayOffset = exact?.startDayOffset,
+                                            endDayOffset = exact?.endDayOffset,
+                                            startInclusive = exact?.startInclusive,
+                                            endInclusive = exact?.endInclusive
                                         )
                                     )
                                 },
@@ -468,6 +508,7 @@ fun MovieSearchScreen(
                                     navController?.navigate(Screen.MovieDetail.createRoute(movie.movieId))
                                 },
                                 onBookMovieClick = { movie ->
+                                    val exact = uiState.exactTimeRange
                                     navController?.navigate(
                                         Screen.Showtime.createRoute(
                                             movieId = movie.movieId,
@@ -475,7 +516,13 @@ fun MovieSearchScreen(
                                             date = uiState.selectedDate,
                                             timeSlot = uiState.selectedTimeSlot.name,
                                             locationMode = uiState.locationMode.name,
-                                            city = uiState.selectedCity
+                                            city = uiState.selectedCity,
+                                            timeFrom = exact?.from.orEmpty(),
+                                            timeTo = exact?.to.orEmpty(),
+                                            startDayOffset = exact?.startDayOffset,
+                                            endDayOffset = exact?.endDayOffset,
+                                            startInclusive = exact?.startInclusive,
+                                            endInclusive = exact?.endInclusive
                                         )
                                     )
                                 },

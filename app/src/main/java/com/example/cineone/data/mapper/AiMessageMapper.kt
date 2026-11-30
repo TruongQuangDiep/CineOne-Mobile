@@ -1,6 +1,7 @@
 package com.example.cineone.data.mapper
 
 import com.example.cineone.core.util.DateTimeUtils
+import com.example.cineone.core.util.ExactTimeRangeFilter
 import com.example.cineone.core.util.LocationFilterMode
 import com.example.cineone.core.util.TimeSlotFilter
 import com.example.cineone.data.dto.ai.AiMessageDto
@@ -67,7 +68,21 @@ object AiMessageMapper {
     }
 
     fun mapSearchCriteria(dto: AiSearchCriteriaResponseDto): AiExtractedCriteria {
-        val slot = mapTimeRangeToSlot(dto.timeRange?.from, dto.timeRange?.to)
+        val timeFrom = dto.timeRange?.from?.trim()?.ifBlank { null }
+        val timeTo = dto.timeRange?.to?.trim()?.ifBlank { null }
+        val startDayOffset = dto.timeRange?.startDayOffset
+        val endDayOffset = dto.timeRange?.endDayOffset
+        val startInclusive = dto.timeRange?.startInclusive
+        val endInclusive = dto.timeRange?.endInclusive
+        val exactFilter = ExactTimeRangeFilter(
+            from = timeFrom,
+            to = timeTo,
+            startDayOffset = startDayOffset,
+            endDayOffset = endDayOffset,
+            startInclusive = startInclusive,
+            endInclusive = endInclusive
+        )
+        val slot = mapTimeRangeToSlot(timeFrom, timeTo)
         val locMode = when (dto.location?.mode?.uppercase()) {
             "NEARBY", "CURRENT_LOCATION", "GPS" -> LocationFilterMode.CURRENT_LOCATION
             "HOME", "HOME_LOCATION", "SAVED_ADDRESS" -> LocationFilterMode.HOME_LOCATION
@@ -80,19 +95,19 @@ object AiMessageMapper {
             ""
         }
         val dateLabel = dto.date?.takeIf { it.isNotBlank() }?.let { DateTimeUtils.formatReleaseDate(it) }
-        val timeLabel = if (!dto.timeRange?.from.isNullOrBlank() && !dto.timeRange?.to.isNullOrBlank()) {
-            "${dto.timeRange?.from} - ${dto.timeRange?.to}"
-        } else if (slot != TimeSlotFilter.ALL) {
-            slot.label
-        } else {
-            null
-        }
+        val timeLabel = exactFilter.displayLabel() ?: if (slot != TimeSlotFilter.ALL) slot.label else null
         return AiExtractedCriteria(
             movieTitle = dto.movieTitle?.trim()?.ifBlank { null },
             genre = dto.genre?.trim()?.ifBlank { null },
             date = dto.date?.trim()?.ifBlank { null },
             dateLabel = dateLabel,
             timeSlot = slot,
+            timeFrom = timeFrom,
+            timeTo = timeTo,
+            startDayOffset = startDayOffset,
+            endDayOffset = endDayOffset,
+            startInclusive = startInclusive,
+            endInclusive = endInclusive,
             timeRangeLabel = timeLabel,
             locationMode = locMode,
             city = city,

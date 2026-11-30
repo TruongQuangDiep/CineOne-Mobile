@@ -57,6 +57,12 @@ fun ShowtimeScreen(
     initialLocationMode: String = "NONE",
     initialCity: String = "",
     initialBrand: String = "",
+    initialTimeFrom: String = "",
+    initialTimeTo: String = "",
+    initialStartDayOffset: String = "",
+    initialEndDayOffset: String = "",
+    initialStartInclusive: String = "",
+    initialEndInclusive: String = "",
     viewModel: ShowtimeViewModel = viewModel(factory = ShowtimeViewModel.Factory)
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -87,7 +93,20 @@ fun ShowtimeScreen(
     }
 
     var hasInitialized by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(movieId, initialDate, initialTimeSlot, initialLocationMode, initialCity, initialBrand) {
+    LaunchedEffect(
+        movieId,
+        initialDate,
+        initialTimeSlot,
+        initialLocationMode,
+        initialCity,
+        initialBrand,
+        initialTimeFrom,
+        initialTimeTo,
+        initialStartDayOffset,
+        initialEndDayOffset,
+        initialStartInclusive,
+        initialEndInclusive
+    ) {
         if (!hasInitialized) {
             hasInitialized = true
             viewModel.initWithPreservedCriteria(
@@ -97,6 +116,12 @@ fun ShowtimeScreen(
                 initialLocationMode = initialLocationMode,
                 initialCity = initialCity,
                 initialBrand = initialBrand,
+                initialTimeFrom = initialTimeFrom,
+                initialTimeTo = initialTimeTo,
+                initialStartDayOffset = initialStartDayOffset,
+                initialEndDayOffset = initialEndDayOffset,
+                initialStartInclusive = initialStartInclusive,
+                initialEndInclusive = initialEndInclusive,
                 context = context
             )
         }

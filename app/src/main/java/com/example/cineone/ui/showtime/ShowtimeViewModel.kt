@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.cineone.CineOneApp
 import com.example.cineone.core.common.Resource
+import com.example.cineone.core.util.ExactTimeRangeFilter
 import com.example.cineone.core.util.LocationFilterMode
 import com.example.cineone.core.util.LocationUtils
 import com.example.cineone.core.util.TimeSlotFilter
@@ -49,6 +50,7 @@ data class ShowtimeUiState(
     val dates: List<DateItem> = emptyList(),
     val selectedDate: String = "",
     val selectedTimeSlot: TimeSlotFilter = TimeSlotFilter.ALL,
+    val exactTimeRange: ExactTimeRangeFilter? = null,
     val availableBrands: List<String> = listOf("Đề xuất"),
     val selectedBrand: String = "Đề xuất",
     val availableCities: List<String> = emptyList(),
@@ -124,16 +126,83 @@ class ShowtimeViewModel(
         initialLocationMode: String = "NONE",
         initialCity: String = "",
         initialBrand: String = "",
+        initialTimeFrom: String = "",
+        initialTimeTo: String = "",
+        initialStartDayOffset: String = "",
+        initialEndDayOffset: String = "",
+        initialStartInclusive: String = "",
+        initialEndInclusive: String = "",
         context: Context? = null
     ) {
+        val targetDate = applyPreservedCriteria(
+            initialDate = initialDate,
+            initialTimeSlot = initialTimeSlot,
+            initialLocationMode = initialLocationMode,
+            initialCity = initialCity,
+            initialBrand = initialBrand,
+            initialTimeFrom = initialTimeFrom,
+            initialTimeTo = initialTimeTo,
+            initialStartDayOffset = initialStartDayOffset,
+            initialEndDayOffset = initialEndDayOffset,
+            initialStartInclusive = initialStartInclusive,
+            initialEndInclusive = initialEndInclusive,
+            context = context
+        )
+        loadShowtimes(movieId = movieId, date = targetDate)
+    }
+
+    internal fun applyPreservedCriteria(
+        initialDate: String = "",
+        initialTimeSlot: String = "ALL",
+        initialLocationMode: String = "NONE",
+        initialCity: String = "",
+        initialBrand: String = "",
+        initialTimeFrom: String = "",
+        initialTimeTo: String = "",
+        initialStartDayOffset: String = "",
+        initialEndDayOffset: String = "",
+        initialStartInclusive: String = "",
+        initialEndInclusive: String = "",
+        context: Context? = null
+    ): String {
         val currentDates = _uiState.value.dates
-        val targetDate = if (initialDate.isNotBlank() && currentDates.any { it.dateString == initialDate }) {
-            initialDate
-        } else {
-            _uiState.value.selectedDate
+        val parsedInitialDate = initialDate.trim().takeIf { it.isNotBlank() }
+            ?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() }
+        val targetDate = when {
+            parsedInitialDate != null -> parsedInitialDate.toString()
+            else -> _uiState.value.selectedDate
         }
-        val updatedDates = currentDates.map { it.copy(isSelected = it.dateString == targetDate) }
+        val datesWithTarget = if (parsedInitialDate != null && currentDates.none { it.dateString == targetDate }) {
+            val displayFormatter = DateTimeFormatter.ofPattern("dd/MM")
+            val dayOfWeekStr = when (parsedInitialDate.dayOfWeek.value) {
+                1 -> "Thứ 2"
+                2 -> "Thứ 3"
+                3 -> "Thứ 4"
+                4 -> "Thứ 5"
+                5 -> "Thứ 6"
+                6 -> "Thứ 7"
+                else -> "CN"
+            }
+            listOf(
+                DateItem(
+                    dateString = targetDate,
+                    dayOfWeek = dayOfWeekStr,
+                    dayOfMonth = parsedInitialDate.format(displayFormatter),
+                    isSelected = true
+                )
+            ) + currentDates.map { it.copy(isSelected = false) }
+        } else {
+            currentDates.map { it.copy(isSelected = it.dateString == targetDate) }
+        }
         val targetSlot = TimeSlotFilter.fromCode(initialTimeSlot)
+        val targetExactTimeRange = ExactTimeRangeFilter.fromParams(
+            timeFrom = initialTimeFrom,
+            timeTo = initialTimeTo,
+            startDayOffset = initialStartDayOffset,
+            endDayOffset = initialEndDayOffset,
+            startInclusive = initialStartInclusive,
+            endInclusive = initialEndInclusive
+        )
         val targetLoc = LocationFilterMode.fromCode(initialLocationMode)
         val cleanBrand = initialBrand.trim()
 
@@ -145,9 +214,10 @@ class ShowtimeViewModel(
                 _uiState.value.availableBrands
             }
             _uiState.value = _uiState.value.copy(
-                dates = updatedDates,
+                dates = datesWithTarget,
                 selectedDate = targetDate,
                 selectedTimeSlot = targetSlot,
+                exactTimeRange = targetExactTimeRange,
                 locationMode = targetLoc,
                 selectedCity = initialCity,
                 availableBrands = initialBrandsList,
@@ -159,7 +229,7 @@ class ShowtimeViewModel(
                 activateHomeLocation(context)
             }
         }
-        loadShowtimes(movieId = movieId, date = targetDate)
+        return targetDate
     }
 
     fun onDateSelected(movieId: Long, selectedDateStr: String) {
@@ -174,7 +244,10 @@ class ShowtimeViewModel(
     }
 
     fun onTimeSlotSelected(slot: TimeSlotFilter) {
-        _uiState.value = _uiState.value.copy(selectedTimeSlot = slot)
+        _uiState.value = _uiState.value.copy(
+            selectedTimeSlot = slot,
+            exactTimeRange = null
+        )
         recomputeFilteredGroups()
     }
 
@@ -284,44 +357,61 @@ class ShowtimeViewModel(
     fun loadShowtimes(movieId: Long, date: String? = null) {
         val queryDate = date ?: _uiState.value.selectedDate
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                isLoading = true,
-                errorMessage = null
-            )
+            loadShowtimesInternal(movieId = movieId, queryDate = queryDate, loadCinemasAsync = true)
+        }
+    }
 
-            // 1. Lấy danh sách rạp từ RAM/Disk cache trước (0ms), nếu chưa có thì tải ngầm song song
-            if (allCinemas.isEmpty()) {
-                allCinemas = CinemaRepositoryImpl.getCachedCinemasSnapshot()
-            }
-            if (allCinemas.isEmpty() && getCinemasUseCase != null) {
-                launch {
-                    val loadedCinemas = mutableListOf<Cinema>()
-                    var p = 0
-                    while (p < 15) {
-                        var pageItems: List<Cinema> = emptyList()
-                        getCinemasUseCase.invoke(q = null, city = null, status = "ACTIVE", page = p).collect { r ->
-                            if (r is Resource.Success) {
-                                pageItems = r.data.orEmpty()
-                            }
+    internal suspend fun loadShowtimesInternal(
+        movieId: Long,
+        queryDate: String = _uiState.value.selectedDate,
+        loadCinemasAsync: Boolean = false
+    ) {
+        _uiState.value = _uiState.value.copy(
+            isLoading = true,
+            errorMessage = null
+        )
+
+        // 1. Lấy danh sách rạp từ RAM/Disk cache trước (0ms), nếu chưa có thì tải ngầm song song
+        if (allCinemas.isEmpty()) {
+            allCinemas = CinemaRepositoryImpl.getCachedCinemasSnapshot()
+        }
+        if (allCinemas.isEmpty() && getCinemasUseCase != null) {
+            val loadCinemasBlock: suspend () -> Unit = {
+                val loadedCinemas = mutableListOf<Cinema>()
+                var p = 0
+                while (p < 15) {
+                    var pageItems: List<Cinema> = emptyList()
+                    getCinemasUseCase.invoke(q = null, city = null, status = "ACTIVE", page = p).collect { r ->
+                        if (r is Resource.Success) {
+                            pageItems = r.data.orEmpty()
                         }
-                        if (pageItems.isEmpty()) break
-                        loadedCinemas.addAll(pageItems)
-                        allCinemas = loadedCinemas.distinctBy { it.cinemaId }
-                        recomputeFilteredGroups()
-                        if (pageItems.size < 10) break
-                        p++
                     }
+                    if (pageItems.isEmpty()) break
+                    loadedCinemas.addAll(pageItems)
+                    allCinemas = loadedCinemas.distinctBy { it.cinemaId }
+                    recomputeFilteredGroups()
+                    if (pageItems.size < 10) break
+                    p++
                 }
             }
+            if (loadCinemasAsync) {
+                viewModelScope.launch { loadCinemasBlock() }
+            } else {
+                loadCinemasBlock()
+            }
+        }
 
-            // 2. Tải suất chiếu của phim trong ngày (hiển thị ngay khi có trang 0)
-            val combinedShowtimes = mutableListOf<Showtime>()
-            var lastError: String? = null
+        // 2. Tải suất chiếu của phim trong các ngày liên quan (hỗ trợ khoảng qua nửa đêm / offset âm)
+        val combinedShowtimes = mutableListOf<Showtime>()
+        var lastError: String? = null
+        val targetDates = _uiState.value.exactTimeRange?.relevantDates(queryDate) ?: listOf(queryDate)
+
+        for (targetDate in targetDates) {
             var page = 0
             while (page < 8) {
                 var pageItems: List<Showtime> = emptyList()
                 var hadError = false
-                getShowtimesUseCase(movieId = movieId, date = queryDate, page = page).collect { resource ->
+                getShowtimesUseCase(movieId = movieId, date = targetDate, page = page).collect { resource ->
                     when (resource) {
                         is Resource.Loading -> Unit
                         is Resource.Success -> {
@@ -381,14 +471,14 @@ class ShowtimeViewModel(
                 if (pageItems.size < 10) break
                 page++
             }
+        }
 
-            if (rawShowtimes.isEmpty()) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    errorMessage = lastError
-                )
-                recomputeFilteredGroups()
-            }
+        if (rawShowtimes.isEmpty()) {
+            _uiState.value = _uiState.value.copy(
+                isLoading = false,
+                errorMessage = lastError
+            )
+            recomputeFilteredGroups()
         }
     }
 
@@ -408,7 +498,12 @@ class ShowtimeViewModel(
         ).associateBy { it.cinema.cinemaId }
 
         val slotFiltered = rawShowtimes.filter { st ->
-            state.selectedTimeSlot.matches(st.startTime)
+            val exactRange = state.exactTimeRange
+            if (exactRange != null && exactRange.hasBounds()) {
+                exactRange.matches(st.startTime, state.selectedDate)
+            } else {
+                state.selectedTimeSlot.matches(st.startTime)
+            }
         }
 
         val groups = slotFiltered

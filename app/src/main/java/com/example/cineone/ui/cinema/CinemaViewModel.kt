@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.cineone.CineOneApp
 import com.example.cineone.core.common.Resource
+import com.example.cineone.core.util.ExactTimeRangeFilter
 import com.example.cineone.core.util.LocationFilterMode
 import com.example.cineone.core.util.LocationUtils
 import com.example.cineone.core.util.TimeSlotFilter
@@ -60,6 +61,7 @@ data class CinemaDetailUiState(
     val dates: List<DateItem> = emptyList(),
     val selectedDate: String = "",
     val selectedTimeSlot: TimeSlotFilter = TimeSlotFilter.ALL,
+    val exactTimeRange: ExactTimeRangeFilter? = null,
     val movieShowtimes: List<CinemaMovieShowtimeItem> = emptyList(),
     val errorMessage: String? = null
 )
@@ -314,23 +316,38 @@ class CinemaViewModel(
     fun initCinemaDetail(
         cinemaId: Long,
         initialDate: String = "",
-        initialTimeSlotCode: String = "ALL"
+        initialTimeSlotCode: String = "ALL",
+        initialTimeFrom: String = "",
+        initialTimeTo: String = "",
+        initialStartDayOffset: String = "",
+        initialEndDayOffset: String = "",
+        initialStartInclusive: String = "",
+        initialEndInclusive: String = ""
     ) {
         val baseDates = MovieViewModel.buildUpcomingDates()
-        val chosenDate = if (initialDate.isNotBlank() && baseDates.any { it.dateString == initialDate }) {
-            initialDate
+        val chosenDate = if (initialDate.isNotBlank()) {
+            initialDate.trim().take(10)
         } else {
             baseDates.firstOrNull()?.dateString.orEmpty()
         }
         val dates = baseDates.map { it.copy(isSelected = it.dateString == chosenDate) }
         val slot = TimeSlotFilter.fromCode(initialTimeSlotCode)
+        val exactRange = ExactTimeRangeFilter.fromParams(
+            timeFrom = initialTimeFrom,
+            timeTo = initialTimeTo,
+            startDayOffset = initialStartDayOffset,
+            endDayOffset = initialEndDayOffset,
+            startInclusive = initialStartInclusive,
+            endInclusive = initialEndInclusive
+        )
 
         val cachedCinema = CinemaRepositoryImpl.getCachedCinemasSnapshot().firstOrNull { it.cinemaId == cinemaId }
         _detailUiState.value = _detailUiState.value.copy(
             cinema = cachedCinema ?: _detailUiState.value.cinema,
             dates = dates,
             selectedDate = chosenDate,
-            selectedTimeSlot = slot
+            selectedTimeSlot = slot,
+            exactTimeRange = exactRange
         )
         loadCinemaDetailData(cinemaId = cinemaId, dateStr = chosenDate)
     }
@@ -348,7 +365,10 @@ class CinemaViewModel(
     }
 
     fun selectDetailTimeSlot(slot: TimeSlotFilter) {
-        _detailUiState.value = _detailUiState.value.copy(selectedTimeSlot = slot)
+        _detailUiState.value = _detailUiState.value.copy(
+            selectedTimeSlot = slot,
+            exactTimeRange = null
+        )
         recomputeDetailMovies()
     }
 
@@ -375,36 +395,43 @@ class CinemaViewModel(
 
             val showtimes = mutableListOf<Showtime>()
             var lastErr: String? = null
-            var page = 0
-            while (page < 8) {
-                var pageData: List<Showtime> = emptyList()
-                var hadError = false
-                getShowtimesUseCase(
-                    movieId = null,
-                    cinemaId = cinemaId,
-                    date = dateStr.ifBlank { null },
-                    page = page
-                ).collect { res ->
-                    when (res) {
-                        is Resource.Success -> pageData = res.data.orEmpty()
-                        is Resource.Error -> {
-                            lastErr = res.message
-                            hadError = true
+            val targetDates = if (dateStr.isNotBlank()) {
+                _detailUiState.value.exactTimeRange?.relevantDates(dateStr) ?: listOf(dateStr)
+            } else {
+                listOf("")
+            }
+            for (queryDate in targetDates) {
+                var page = 0
+                while (page < 8) {
+                    var pageData: List<Showtime> = emptyList()
+                    var hadError = false
+                    getShowtimesUseCase(
+                        movieId = null,
+                        cinemaId = cinemaId,
+                        date = queryDate.ifBlank { null },
+                        page = page
+                    ).collect { res ->
+                        when (res) {
+                            is Resource.Success -> pageData = res.data.orEmpty()
+                            is Resource.Error -> {
+                                lastErr = res.message
+                                hadError = true
+                            }
+                            is Resource.Loading -> Unit
                         }
-                        is Resource.Loading -> Unit
                     }
-                }
-                if (hadError || pageData.isEmpty()) break
-                showtimes.addAll(pageData)
-                rawCinemaShowtimes = showtimes.distinctBy { it.showtimeId }
-                _detailUiState.value = _detailUiState.value.copy(
-                    isLoading = false,
-                    errorMessage = null
-                )
-                recomputeDetailMovies()
+                    if (hadError || pageData.isEmpty()) break
+                    showtimes.addAll(pageData)
+                    rawCinemaShowtimes = showtimes.distinctBy { it.showtimeId }
+                    _detailUiState.value = _detailUiState.value.copy(
+                        isLoading = false,
+                        errorMessage = null
+                    )
+                    recomputeDetailMovies()
 
-                if (pageData.size < 10) break
-                page++
+                    if (pageData.size < 10) break
+                    page++
+                }
             }
 
             _detailUiState.value = _detailUiState.value.copy(
@@ -416,8 +443,15 @@ class CinemaViewModel(
     }
 
     private fun recomputeDetailMovies() {
-        val slot = _detailUiState.value.selectedTimeSlot
-        val filtered = rawCinemaShowtimes.filter { slot.matches(it.startTime) }
+        val state = _detailUiState.value
+        val exactRange = state.exactTimeRange
+        val filtered = rawCinemaShowtimes.filter { st ->
+            if (exactRange != null && exactRange.hasBounds()) {
+                exactRange.matches(st.startTime, state.selectedDate)
+            } else {
+                state.selectedTimeSlot.matches(st.startTime)
+            }
+        }
 
         val grouped = filtered
             .groupBy { it.movieId }

@@ -1,5 +1,6 @@
 package com.example.cineone.domain.model
 
+import com.example.cineone.core.util.ExactTimeRangeFilter
 import com.example.cineone.core.util.LocationFilterMode
 import com.example.cineone.core.util.TimeSlotFilter
 
@@ -22,6 +23,12 @@ data class AiExtractedCriteria(
     val date: String? = null,
     val dateLabel: String? = null,
     val timeSlot: TimeSlotFilter = TimeSlotFilter.ALL,
+    val timeFrom: String? = null,
+    val timeTo: String? = null,
+    val startDayOffset: Int? = null,
+    val endDayOffset: Int? = null,
+    val startInclusive: Boolean? = null,
+    val endInclusive: Boolean? = null,
     val timeRangeLabel: String? = null,
     val locationMode: LocationFilterMode = LocationFilterMode.NONE,
     val city: String = "",
@@ -31,15 +38,42 @@ data class AiExtractedCriteria(
     val requiresClarification: Boolean = false,
     val clarificationQuestion: String? = null
 ) {
+    fun hasExactTimeRange(): Boolean = !timeFrom.isNullOrBlank() || !timeTo.isNullOrBlank()
+
+    fun toExactTimeRangeFilter(): ExactTimeRangeFilter? {
+        if (!hasExactTimeRange()) return null
+        return ExactTimeRangeFilter(
+            from = timeFrom,
+            to = timeTo,
+            startDayOffset = startDayOffset,
+            endDayOffset = endDayOffset,
+            startInclusive = startInclusive,
+            endInclusive = endInclusive
+        )
+    }
+
+    fun relevantDates(targetDate: String): List<String> {
+        return toExactTimeRangeFilter()?.relevantDates(targetDate) ?: listOf(targetDate)
+    }
+
     fun hasAnyFilter(): Boolean {
         return !movieTitle.isNullOrBlank() ||
             !genre.isNullOrBlank() ||
             !date.isNullOrBlank() ||
             timeSlot != TimeSlotFilter.ALL ||
+            hasExactTimeRange() ||
             locationMode != LocationFilterMode.NONE ||
             city.isNotBlank() ||
             brand.isNotBlank() ||
             cinemaName.isNotBlank()
+    }
+
+    fun matchesShowtimeTime(isoDateTime: String?, targetDate: String? = this.date): Boolean {
+        val exactFilter = toExactTimeRangeFilter()
+        if (exactFilter != null) {
+            return exactFilter.matches(isoDateTime, targetDate)
+        }
+        return timeSlot.matches(isoDateTime)
     }
 
     fun activeFilterTags(): List<String> {
@@ -87,13 +121,32 @@ data class AiExtractedCriteria(
             newer.locationMode != LocationFilterMode.NONE -> null
             else -> this.locationLabel
         }
+        val newerHasTime = newer.timeSlot != TimeSlotFilter.ALL || newer.hasExactTimeRange()
+        val resolvedTimeSlot = if (newerHasTime) newer.timeSlot else this.timeSlot
+        val resolvedTimeFrom = if (newerHasTime) newer.timeFrom else this.timeFrom
+        val resolvedTimeTo = if (newerHasTime) newer.timeTo else this.timeTo
+        val resolvedStartDayOffset = if (newerHasTime) newer.startDayOffset else this.startDayOffset
+        val resolvedEndDayOffset = if (newerHasTime) newer.endDayOffset else this.endDayOffset
+        val resolvedStartInclusive = if (newerHasTime) newer.startInclusive else this.startInclusive
+        val resolvedEndInclusive = if (newerHasTime) newer.endInclusive else this.endInclusive
+        val resolvedTimeLabel = if (newerHasTime) {
+            newer.timeRangeLabel?.takeIf { it.isNotBlank() } ?: this.timeRangeLabel
+        } else {
+            this.timeRangeLabel
+        }
         return AiExtractedCriteria(
             movieTitle = newer.movieTitle?.takeIf { it.isNotBlank() } ?: this.movieTitle,
             genre = newer.genre?.takeIf { it.isNotBlank() } ?: this.genre,
             date = newer.date?.takeIf { it.isNotBlank() } ?: this.date,
             dateLabel = newer.dateLabel?.takeIf { it.isNotBlank() } ?: this.dateLabel,
-            timeSlot = if (newer.timeSlot != TimeSlotFilter.ALL) newer.timeSlot else this.timeSlot,
-            timeRangeLabel = newer.timeRangeLabel?.takeIf { it.isNotBlank() } ?: this.timeRangeLabel,
+            timeSlot = resolvedTimeSlot,
+            timeFrom = resolvedTimeFrom,
+            timeTo = resolvedTimeTo,
+            startDayOffset = resolvedStartDayOffset,
+            endDayOffset = resolvedEndDayOffset,
+            startInclusive = resolvedStartInclusive,
+            endInclusive = resolvedEndInclusive,
+            timeRangeLabel = resolvedTimeLabel,
             locationMode = resolvedLocationMode,
             city = resolvedCity,
             locationLabel = resolvedLocationLabel,
