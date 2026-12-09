@@ -58,3 +58,14 @@ data class ReviewDto(
     val rating: Int? = null,
     val comment: String? = null
 )
+
+@Serializable
+data class FeaturedReviewDto(
+    val reviewId: Long = 0L,
+    val movieId: Long = 0L,
+    val movieTitle: String? = null,
+    val userName: String? = null,
+    val rating: Int = 5,
+    val content: String? = null,
+    val createdAt: String? = null
+)

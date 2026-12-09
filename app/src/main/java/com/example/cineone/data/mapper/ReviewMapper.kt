@@ -7,6 +7,7 @@ import com.example.cineone.data.dto.review.ReviewEligibilityDto
 import com.example.cineone.domain.model.MovieReviewsData
 import com.example.cineone.domain.model.Review
 import com.example.cineone.domain.model.ReviewEligibility
+import com.example.cineone.data.dto.review.FeaturedReviewDto
 
 fun MovieReviewItemDto.toDomain(): Review = Review(
     reviewId = reviewId,
@@ -48,3 +49,13 @@ fun ReviewEligibilityDto.toDomain(): ReviewEligibility = ReviewEligibility(
     message = message ?: ""
 )
 
+fun FeaturedReviewDto.toDomain(): Review = Review(
+    reviewId = reviewId,
+    movieId = movieId,
+    movieTitle = movieTitle ?: "",
+    userName = userName?.ifBlank { "Khán giả CineOne" } ?: "Khán giả CineOne",
+    rating = rating,
+    content = content ?: "",
+    createdAt = createdAt ?: "",
+    status = "VISIBLE"
+)

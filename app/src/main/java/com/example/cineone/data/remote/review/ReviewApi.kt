@@ -28,5 +28,11 @@ class ReviewApi(private val client: HttpClient) {
             setBody(request)
         }.body()
     }
+
+    suspend fun getFeaturedReviews(limit: Int = 5): ApiResponseDto<List<FeaturedReviewDto>> {
+        return client.get(ApiConfig.Review.FEATURED) {
+            parameter("limit", limit)
+        }.body()
+    }
 }
 

@@ -63,6 +63,8 @@ class ReviewViewModel(
     private val _uiState = MutableStateFlow(ReviewUiState())
     val uiState: StateFlow<ReviewUiState> = _uiState.asStateFlow()
 
+    private var pendingMovieId: Long = 0L
+
     init {
         loadMovies()
         loadMyReviews()
@@ -114,6 +116,13 @@ class ReviewViewModel(
                             )
                         }
                         loadMovieStatsForList(list)
+                        if (pendingMovieId > 0L) {
+                            val targetMovie = list.find { it.movieId == pendingMovieId }
+                            if (targetMovie != null) {
+                                pendingMovieId = 0L
+                                selectMovie(targetMovie)
+                            }
+                        }
                     }
                     is Resource.Error -> {
                         _uiState.update {
@@ -176,8 +185,10 @@ class ReviewViewModel(
     fun selectMovieById(movieId: Long) {
         val found = _uiState.value.movies.find { it.movieId == movieId }
         if (found != null) {
+            pendingMovieId = 0L
             selectMovie(found)
         } else {
+            pendingMovieId = movieId
             val cachedSummary = aiSummaryCache[movieId]
             _uiState.update { it.copy(aiSummary = cachedSummary) }
             loadMovieReviews(movieId)

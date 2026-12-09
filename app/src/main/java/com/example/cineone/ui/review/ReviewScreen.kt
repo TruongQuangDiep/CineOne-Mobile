@@ -56,6 +56,7 @@ fun ReviewScreen(
     initialMovieId: Long = 0L,
     initialTab: String = "COMMUNITY",
     isEmbeddedInHome: Boolean = false,
+    onInitialMovieHandled: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: ReviewViewModel = viewModel(factory = ReviewViewModel.Factory)
 ) {
@@ -82,6 +83,7 @@ fun ReviewScreen(
         }
         if (initialMovieId > 0L) {
             viewModel.selectMovieById(initialMovieId)
+            onInitialMovieHandled()
         }
     }
 
