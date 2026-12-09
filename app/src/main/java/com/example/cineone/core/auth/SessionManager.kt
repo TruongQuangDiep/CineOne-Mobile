@@ -18,7 +18,6 @@ class SessionManager(context: Context) {
         private const val KEY_USER_TIER = "user_tier"
         private const val KEY_USER_VERIFIED = "user_verified"
         private const val KEY_USER_PHONE_VERIFIED = "user_phone_verified"
-        private const val KEY_USER_AVATAR_URI = "user_avatar_uri"
         const val KEY_HOME_PINNED_LAT = "home_pinned_lat"
         const val KEY_HOME_PINNED_LON = "home_pinned_lon"
         const val KEY_HOME_PINNED_ADDRESS = "home_pinned_address"
@@ -81,13 +80,6 @@ class SessionManager(context: Context) {
     fun fetchUserDateOfBirth(): String? =
         prefs.getString(KEY_USER_DOB, null)?.takeIf { it.isNotBlank() }
 
-    fun saveUserAvatarUri(uri: String?) {
-        prefs.edit().putString(KEY_USER_AVATAR_URI, uri?.trim().orEmpty()).apply()
-    }
-
-    fun fetchUserAvatarUri(): String? =
-        prefs.getString(KEY_USER_AVATAR_URI, null)?.takeIf { it.isNotBlank() }
-
     fun fetchCachedUser(): User? {
         if (!isLoggedIn()) return null
         val email = prefs.getString(KEY_USER_EMAIL, "") ?: ""
@@ -97,6 +89,7 @@ class SessionManager(context: Context) {
         val address = prefs.getString(KEY_USER_ADDRESS, null)?.takeIf { it.isNotBlank() }
         val tier = prefs.getString(KEY_USER_TIER, "NORMAL") ?: "NORMAL"
         val verified = prefs.getBoolean(KEY_USER_VERIFIED, true)
+        val phoneVerified = prefs.getBoolean(KEY_USER_PHONE_VERIFIED, false)
         return User(
             userId = fetchUserId().coerceAtLeast(0L),
             email = email,
@@ -105,7 +98,9 @@ class SessionManager(context: Context) {
             dateOfBirth = dob,
             address = address,
             membershipTier = tier,
-            isVerified = verified
+            isVerified = verified,
+            isEmailVerified = verified,
+            isPhoneVerified = phoneVerified
         )
     }
 

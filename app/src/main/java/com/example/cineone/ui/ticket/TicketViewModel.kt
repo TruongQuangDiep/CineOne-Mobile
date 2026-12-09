@@ -15,6 +15,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 
 data class TicketUiState(
     val isLoading: Boolean = false,
@@ -49,9 +53,15 @@ class TicketViewModel(
                         _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
                     }
                     is Resource.Success -> {
+                        val rawTickets = resource.data ?: emptyList()
+                        val sortedTickets = if (tab.equals("HISTORY", ignoreCase = true)) {
+                            sortHistoryTicketsNewestFirst(rawTickets)
+                        } else {
+                            rawTickets
+                        }
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
-                            tickets = resource.data ?: emptyList(),
+                            tickets = sortedTickets,
                             errorMessage = null
                         )
                     }
@@ -82,6 +92,38 @@ class TicketViewModel(
                 }
             }
         }
+    }
+
+    private fun sortHistoryTicketsNewestFirst(tickets: List<Ticket>): List<Ticket> {
+        return tickets.sortedWith(
+            compareByDescending<Ticket> { parseTicketDateTime(it) }
+                .thenByDescending { it.ticketId }
+        )
+    }
+
+    private fun parseTicketDateTime(ticket: Ticket): LocalDateTime {
+        val dateStr = ticket.showDate.trim()
+        val timeStr = ticket.showTime.trim()
+        val parsedDate = listOf(
+            DateTimeFormatter.ofPattern("dd/MM/yyyy"),
+            DateTimeFormatter.ISO_LOCAL_DATE,
+            DateTimeFormatter.ofPattern("dd-MM-yyyy")
+        ).firstNotNullOfOrNull { formatter ->
+            runCatching { LocalDate.parse(dateStr, formatter) }.getOrNull()
+        } ?: return LocalDateTime.MIN
+
+        val parsedTime = if (timeStr.isBlank()) {
+            LocalTime.MIN
+        } else {
+            listOf(
+                DateTimeFormatter.ofPattern("HH:mm"),
+                DateTimeFormatter.ofPattern("HH:mm:ss")
+            ).firstNotNullOfOrNull { formatter ->
+                runCatching { LocalTime.parse(timeStr, formatter) }.getOrNull()
+            } ?: LocalTime.MIN
+        }
+
+        return LocalDateTime.of(parsedDate, parsedTime)
     }
 
     companion object {

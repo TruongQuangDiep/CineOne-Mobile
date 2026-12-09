@@ -151,7 +151,7 @@ fun RegisterScreen(
             // 3. Số điện thoại
             OutlinedTextField(
                 value = phone,
-                onValueChange = { phone = it; localError = null },
+                onValueChange = { phone = it.filter { ch -> ch.isDigit() }.take(11); localError = null },
                 placeholder = { Text("Số điện thoại (Không bắt buộc)", color = CineTextGray) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -164,7 +164,7 @@ fun RegisterScreen(
                     focusedTextColor = CineTextWhite,
                     unfocusedTextColor = CineTextWhite
                 ),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
                 keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) })
             )
 

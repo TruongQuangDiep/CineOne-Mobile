@@ -10,7 +10,7 @@ fun UserDto.toDomain(): User {
         userId = this.userId,
         email = this.email,
         fullName = this.fullName,
-        phone = this.phone,
+        phone = this.phone?.takeIf { it.isNotBlank() },
         dateOfBirth = this.dateOfBirth,
         address = this.address,
         membershipTier = this.membershipTier ?: "NORMAL",
