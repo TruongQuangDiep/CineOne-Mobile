@@ -102,6 +102,7 @@ object ApiConfig {
         const val MY_REVIEWS = "/api/v1/reviews/my-reviews"
         fun eligibility(movieId: Long) = "/api/v1/reviews/eligibility/$movieId"
         const val CREATE = "/api/v1/reviews"
+        const val FEATURED = "/api/v1/reviews/featured"
     }
 
     object Support {

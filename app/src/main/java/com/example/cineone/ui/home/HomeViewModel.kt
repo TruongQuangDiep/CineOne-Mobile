@@ -15,6 +15,7 @@ import com.example.cineone.domain.model.Voucher
 import com.example.cineone.domain.repository.VoucherRepository
 import com.example.cineone.domain.usecase.GetCinemasUseCase
 import com.example.cineone.domain.usecase.GetMoviesUseCase
+import com.example.cineone.domain.repository.ReviewRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,7 +66,8 @@ data class HomeUiState(
 class HomeViewModel(
     private val getMoviesUseCase: GetMoviesUseCase,
     private val voucherRepository: VoucherRepository? = null,
-    private val getCinemasUseCase: GetCinemasUseCase? = null
+    private val getCinemasUseCase: GetCinemasUseCase? = null,
+    private val reviewRepository: ReviewRepository? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -82,6 +84,7 @@ class HomeViewModel(
         loadFeaturedMovies(_uiState.value.searchQuery.ifBlank { null })
         loadMoviesByTab(_uiState.value.selectedTab, _uiState.value.searchQuery)
         loadPromotions()
+        loadFeaturedReviews()
     }
 
     private fun prewarmCinemasInBackground() {
@@ -218,6 +221,34 @@ class HomeViewModel(
         }
     }
 
+    private fun loadFeaturedReviews() {
+        val repo = reviewRepository ?: return
+        viewModelScope.launch {
+            repo.getFeaturedReviews(limit = 5).collect { res ->
+                when (res) {
+                    is Resource.Success -> {
+                        val items = (res.data ?: emptyList()).map { r ->
+                            HomeFeaturedReviewItem(
+                                reviewId = r.reviewId,
+                                movieId = r.movieId ?: 0L,
+                                movieTitle = r.movieTitle,
+                                reviewerName = r.userName,
+                                reviewDate = r.createdAt,
+                                rating = r.rating,
+                                content = r.content
+                            )
+                        }
+                        _uiState.value = _uiState.value.copy(featuredReviews = items)
+                    }
+                    is Resource.Error -> {
+                        _uiState.value = _uiState.value.copy(featuredReviews = emptyList())
+                    }
+                    is Resource.Loading -> Unit
+                }
+            }
+        }
+    }
+
     private fun mapVoucherToPromotion(v: Voucher): HomePromotionItem {
         val isPercent = v.discountType.equals("PERCENT", ignoreCase = true)
         val badgeText = when {
@@ -259,7 +290,8 @@ class HomeViewModel(
                 HomeViewModel(
                     getMoviesUseCase = app.useCaseModule.getMoviesUseCase,
                     voucherRepository = app.repositoryModule.voucherRepository,
-                    getCinemasUseCase = app.useCaseModule.getCinemasUseCase
+                    getCinemasUseCase = app.useCaseModule.getCinemasUseCase,
+                    reviewRepository = app.repositoryModule.reviewRepository
                 )
             }
         }

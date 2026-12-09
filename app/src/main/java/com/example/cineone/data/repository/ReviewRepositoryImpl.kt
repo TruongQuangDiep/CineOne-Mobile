@@ -69,5 +69,19 @@ class ReviewRepositoryImpl(private val reviewApi: ReviewApi) : ReviewRepository 
             emit(Resource.Error(e.localizedMessage ?: "Lỗi kết nối khi gửi đánh giá."))
         }
     }
+
+    override fun getFeaturedReviews(limit: Int): Flow<Resource<List<Review>>> = flow {
+        emit(Resource.Loading)
+        try {
+            val response = reviewApi.getFeaturedReviews(limit)
+            if (response.isSuccess && response.data != null) {
+                emit(Resource.Success(response.data.map { it.toDomain() }))
+            } else {
+                emit(Resource.Error(response.message ?: "Không thể tải đánh giá nổi bật."))
+            }
+        } catch (e: Exception) {
+            emit(Resource.Error(e.localizedMessage ?: "Lỗi kết nối khi tải đánh giá nổi bật."))
+        }
+    }
 }
 

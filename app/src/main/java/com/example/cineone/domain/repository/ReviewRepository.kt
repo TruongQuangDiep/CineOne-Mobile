@@ -11,5 +11,6 @@ interface ReviewRepository {
     fun getMyReviews(): Flow<Resource<List<Review>>>
     fun checkEligibility(movieId: Long): Flow<Resource<ReviewEligibility>>
     fun createReview(movieId: Long, rating: Int, content: String): Flow<Resource<Review>>
+    fun getFeaturedReviews(limit: Int = 5): Flow<Resource<List<Review>>>
 }
 

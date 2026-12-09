@@ -153,6 +153,7 @@ fun HomeScreen(
             .getString("active_home_tab", HomeBottomTab.HOME.name) ?: HomeBottomTab.HOME.name
         mutableStateOf(initial)
     }
+    var pendingReviewMovieId by rememberSaveable { mutableStateOf(0L) }
     val selectedBottomTab = remember(selectedBottomTabName) {
         try {
             HomeBottomTab.valueOf(selectedBottomTabName)
@@ -177,6 +178,7 @@ fun HomeScreen(
                 selectedTab = selectedBottomTab,
                 unreadNotificationCount = unreadNotificationCount,
                 onTabSelected = { tab ->
+                    pendingReviewMovieId = 0L
                     selectedBottomTabName = tab.name
                     context.getSharedPreferences("cineone_session", Context.MODE_PRIVATE)
                         .edit()
@@ -222,6 +224,22 @@ fun HomeScreen(
                         onSeeAllPromotionsClick = {
                             navController.navigate(Screen.VoucherList.route)
                         },
+                        onSeeAllReviewsClick = {
+                            pendingReviewMovieId = 0L
+                            selectedBottomTabName = HomeBottomTab.REVIEW.name
+                            context.getSharedPreferences("cineone_session", Context.MODE_PRIVATE)
+                                .edit()
+                                .putString("active_home_tab", HomeBottomTab.REVIEW.name)
+                                .apply()
+                        },
+                        onReviewClick = { movieId ->
+                            pendingReviewMovieId = movieId
+                            selectedBottomTabName = HomeBottomTab.REVIEW.name
+                            context.getSharedPreferences("cineone_session", Context.MODE_PRIVATE)
+                                .edit()
+                                .putString("active_home_tab", HomeBottomTab.REVIEW.name)
+                                .apply()
+                        },
                         onPromotionClick = { promo -> selectedPromo = promo },
                         onRetry = viewModel::loadHomeData
                     )
@@ -240,7 +258,9 @@ fun HomeScreen(
                 HomeBottomTab.REVIEW -> {
                     ReviewScreen(
                         navController = navController,
+                        initialMovieId = pendingReviewMovieId,
                         isEmbeddedInHome = true,
+                        onInitialMovieHandled = { pendingReviewMovieId = 0L },
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(bottom = innerPadding.calculateBottomPadding())
@@ -419,6 +439,8 @@ private fun HomeTabContent(
     onMovieClick: (Long) -> Unit,
     onSeeAllMoviesClick: () -> Unit,
     onSeeAllPromotionsClick: () -> Unit = {},
+    onSeeAllReviewsClick: () -> Unit = {},
+    onReviewClick: (Long) -> Unit = {},
     onPromotionClick: (HomePromotionItem) -> Unit,
     onRetry: () -> Unit
 ) {
@@ -645,11 +667,8 @@ private fun HomeTabContent(
         // 6. ĐÁNH GIÁ NỔI BẬT + Xem tất cả > (Đồng bộ 100% với /reviews trên Web Admin)
         SectionHeaderRow(
             title = "Đánh giá nổi bật",
-            actionLabel = if (uiState.featuredReviews.isNotEmpty()) "Xem tất cả >" else "",
-            onActionClick = {
-                val targetId = uiState.featuredReviews.firstOrNull()?.movieId ?: 0L
-                if (targetId > 0L) onMovieClick(targetId)
-            }
+            actionLabel = if (uiState.featuredReviews.size > 1) "Xem tất cả >" else "",
+            onActionClick = onSeeAllReviewsClick
         )
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -661,7 +680,7 @@ private fun HomeTabContent(
                 reviews = uiState.featuredReviews,
                 onReviewClick = { review ->
                     if (review.movieId > 0L) {
-                        onMovieClick(review.movieId)
+                        onReviewClick(review.movieId)
                     }
                 }
             )
@@ -856,26 +875,28 @@ private fun PromotionBannerCard(
     promotion: HomePromotionItem,
     onClick: () -> Unit
 ) {
+    val isDark = CineTheme.colors == DarkCineColors
+    val cardGradient = if (isDark) {
+        listOf(CineSurfaceCard, Color(0xFF2B1216))
+    } else {
+        listOf(Color.White, Color(0xFFFFF1F2)) // Trắng -> hồng nhạt dịu mắt
+    }
+    val cardBorder = if (isDark) CineBorder else Color(0xFFFECDD3)
+    val codeColor = if (isDark) CineWarning else Color(0xFFD97706) // Vàng đậm dễ đọc trên nền sáng
+
     Box(
         modifier = Modifier
             .width(210.dp)
-            .height(114.dp)
+            .heightIn(min = 128.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        CineSurfaceCard,
-                        Color(0xFF2B1216)
-                    )
-                )
-            )
-            .border(1.dp, CineBorder, RoundedCornerShape(12.dp))
+            .background(Brush.linearGradient(colors = cardGradient))
+            .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
             .clickable { onClick() }
             .padding(12.dp)
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -892,14 +913,14 @@ private fun PromotionBannerCard(
                         text = promotion.badge,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = CineTextWhite
+                        color = Color.White // Luôn trắng trên nền đỏ ở cả Sáng và Tối
                     )
                 }
                 Text(
                     text = promotion.code,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = CineWarning
+                    color = codeColor
                 )
             }
 
