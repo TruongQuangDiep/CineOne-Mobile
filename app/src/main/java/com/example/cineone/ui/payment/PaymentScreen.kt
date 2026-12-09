@@ -181,7 +181,7 @@ fun PaymentScreen(
                             onClick = { viewModel.initPayment(bookingId, bookingCode, amount, movieTitle) },
                             colors = ButtonDefaults.buttonColors(containerColor = CineRedPrimary)
                         ) {
-                            Text("Thử lại", color = CineTextWhite)
+                            Text("Thử lại", color = CineOnPrimary)
                         }
                     } else {
                         // Render ảnh QR từ qrCode string
@@ -309,7 +309,7 @@ fun PaymentScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = CineRedPrimary)
                 ) {
                     if (uiState.isCancelling) {
-                        CircularProgressIndicator(color = CineTextWhite, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(color = CineOnPrimary, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     } else {
                         Text("Hủy giao dịch")
                     }

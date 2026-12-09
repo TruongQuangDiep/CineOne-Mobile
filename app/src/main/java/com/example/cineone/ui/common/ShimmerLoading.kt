@@ -44,7 +44,6 @@ import com.example.cineone.ui.theme.CineDivider
 import com.example.cineone.ui.theme.CineRedPrimary
 import com.example.cineone.ui.theme.CineSurfaceCard
 import com.example.cineone.ui.theme.CineTheme
-import com.example.cineone.ui.theme.DarkCineColors
 
 private val LocalShimmerTranslate = compositionLocalOf<State<Float>?> { null }
 
@@ -84,7 +83,7 @@ fun rememberCineShimmerBrush(onLightCard: Boolean = false): Brush {
         anim
     }
 
-    val isDark = CineTheme.colors.background == DarkCineColors.background
+    val isDark = CineTheme.colors.isDark
     val shimmerColors = when {
         onLightCard -> listOf(
             Color(0xFFE5E7EB),

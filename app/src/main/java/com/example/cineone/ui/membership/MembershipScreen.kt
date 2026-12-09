@@ -103,7 +103,7 @@ fun MembershipScreen(
                             )
                             Text(
                                 text = member.currentTier,
-                                color = Color(0xFFFFD700),
+                                color = CineGold,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 22.sp
                             )
@@ -261,6 +261,7 @@ fun MembershipScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .padding(horizontal = 24.dp, vertical = 12.dp)
                         .padding(bottom = 32.dp)
                 ) {

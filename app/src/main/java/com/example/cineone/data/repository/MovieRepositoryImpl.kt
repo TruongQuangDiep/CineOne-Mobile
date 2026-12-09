@@ -57,7 +57,12 @@ class MovieRepositoryImpl(private val movieApi: MovieApi) : MovieRepository {
                 val domainList = response.data.map { it.toDomain() }
                 val ts = System.currentTimeMillis()
                 queryMemoryCache[cacheKey] = ts to domainList
-                domainList.forEach { detailMemoryCache[it.movieId] = ts to it }
+                domainList.forEach { movie ->
+                    val existing = detailMemoryCache[movie.movieId]
+                    if (existing == null || !existing.isFullDetail || (ts - existing.timestamp) >= CACHE_TTL_MS) {
+                        detailMemoryCache[movie.movieId] = DetailCacheEntry(ts, movie, isFullDetail = false)
+                    }
+                }
 
                 if (isAllMoviesQuery) {
                     allMoviesMemoryCache = domainList
@@ -79,25 +84,38 @@ class MovieRepositoryImpl(private val movieApi: MovieApi) : MovieRepository {
     override fun getMovieDetail(movieId: Long): Flow<Resource<Movie>> = flow {
         val now = System.currentTimeMillis()
         val cached = detailMemoryCache[movieId]
-        if (cached != null && (now - cached.first) < CACHE_TTL_MS) {
-            emit(Resource.Success(cached.second))
+        if (cached != null && cached.isFullDetail && (now - cached.timestamp) < CACHE_TTL_MS) {
+            emit(Resource.Success(cached.movie))
             return@flow
         }
 
-        emit(Resource.Loading)
+        if (cached != null) {
+            emit(Resource.Success(cached.movie))
+        } else {
+            emit(Resource.Loading)
+        }
+
         try {
             val response = movieApi.getMovieDetail(movieId)
             if (response.isSuccess && response.data != null) {
                 val domain = response.data.toDomain()
-                detailMemoryCache[movieId] = System.currentTimeMillis() to domain
+                detailMemoryCache[movieId] = DetailCacheEntry(System.currentTimeMillis(), domain, isFullDetail = true)
                 emit(Resource.Success(domain))
-            } else {
+            } else if (cached == null) {
                 emit(Resource.Error(response.message ?: "Không tìm thấy chi tiết phim"))
             }
         } catch (e: Exception) {
-            emit(Resource.Error(e.localizedMessage ?: "Lỗi kết nối"))
+            if (cached == null) {
+                emit(Resource.Error(e.localizedMessage ?: "Lỗi kết nối"))
+            }
         }
     }
+
+    private data class DetailCacheEntry(
+        val timestamp: Long,
+        val movie: Movie,
+        val isFullDetail: Boolean
+    )
 
     companion object {
         private const val CACHE_TTL_MS = 10 * 60 * 1000L // 10 phút
@@ -107,7 +125,7 @@ class MovieRepositoryImpl(private val movieApi: MovieApi) : MovieRepository {
 
         private val json = Json { ignoreUnknownKeys = true }
         private val queryMemoryCache = ConcurrentHashMap<String, Pair<Long, List<Movie>>>()
-        private val detailMemoryCache = ConcurrentHashMap<Long, Pair<Long, Movie>>()
+        private val detailMemoryCache = ConcurrentHashMap<Long, DetailCacheEntry>()
 
         @Volatile
         private var allMoviesMemoryCache: List<Movie> = emptyList()

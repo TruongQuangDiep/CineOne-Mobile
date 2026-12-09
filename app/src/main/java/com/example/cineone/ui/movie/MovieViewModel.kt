@@ -12,17 +12,23 @@ import com.example.cineone.core.util.ExactTimeRangeFilter
 import com.example.cineone.core.util.LocationFilterMode
 import com.example.cineone.core.util.LocationUtils
 import com.example.cineone.core.util.TimeSlotFilter
+import com.example.cineone.data.dto.ai.ReviewSummaryResponseDto
+import com.example.cineone.data.remote.ai.AiApi
 import com.example.cineone.data.repository.CinemaRepositoryImpl
 import com.example.cineone.data.repository.MovieRepositoryImpl
 import com.example.cineone.domain.model.Cinema
 import com.example.cineone.domain.model.Movie
+import com.example.cineone.domain.model.Review
+import com.example.cineone.domain.model.ReviewEligibility
 import com.example.cineone.domain.model.Showtime
 import com.example.cineone.domain.repository.AuthRepository
+import com.example.cineone.domain.repository.ReviewRepository
 import com.example.cineone.domain.usecase.GetCinemasUseCase
 import com.example.cineone.domain.usecase.GetMovieDetailUseCase
 import com.example.cineone.domain.usecase.GetMoviesUseCase
 import com.example.cineone.domain.usecase.GetShowtimesUseCase
 import com.example.cineone.domain.usecase.SearchMoviesUseCase
+import com.example.cineone.ui.review.ReviewViewModel
 import com.example.cineone.ui.showtime.DateItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -70,7 +76,16 @@ data class SearchDateMovieGroup(
 data class MovieDetailUiState(
     val isLoading: Boolean = false,
     val movie: Movie? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val isReviewsLoading: Boolean = false,
+    val reviewAverageRating: Double = 0.0,
+    val reviewCount: Int = 0,
+    val reviews: List<Review> = emptyList(),
+    val reviewsErrorMessage: String? = null,
+    val aiSummary: ReviewSummaryResponseDto? = null,
+    val isAiSummaryLoading: Boolean = false,
+    val aiSummaryError: String? = null,
+    val isCheckingEligibility: Boolean = false
 )
 
 data class MovieListUiState(
@@ -123,7 +138,9 @@ class MovieViewModel(
     private val searchMoviesUseCase: SearchMoviesUseCase? = null,
     private val getCinemasUseCase: GetCinemasUseCase? = null,
     private val getShowtimesUseCase: GetShowtimesUseCase? = null,
-    private val authRepository: AuthRepository? = null
+    private val authRepository: AuthRepository? = null,
+    private val reviewRepository: ReviewRepository? = null,
+    private val aiApi: AiApi? = null
 ) : ViewModel() {
 
     private val _detailUiState = MutableStateFlow(MovieDetailUiState())
@@ -138,6 +155,22 @@ class MovieViewModel(
     private var showtimesLoadJob: Job? = null
     private var searchInitialized = false
 
+    init {
+        viewModelScope.launch {
+            ReviewViewModel.reviewUpdates.collect { updatedMovieId ->
+                if (_detailUiState.value.movie?.movieId == updatedMovieId) {
+                    _detailUiState.value = _detailUiState.value.copy(
+                        isAiSummaryLoading = true,
+                        aiSummary = null,
+                        aiSummaryError = null
+                    )
+                    loadMovieReviews(updatedMovieId)
+                    loadAiSummary(updatedMovieId, forceRefresh = true)
+                }
+            }
+        }
+    }
+
     fun loadMovieDetail(movieId: Long) {
         if (movieId <= 0L) {
             _detailUiState.value = MovieDetailUiState(
@@ -146,6 +179,19 @@ class MovieViewModel(
                 errorMessage = "Mã phim không hợp lệ"
             )
             return
+        }
+        val isDifferentMovie = _detailUiState.value.movie?.movieId != movieId
+        if (isDifferentMovie) {
+            _detailUiState.value = _detailUiState.value.copy(
+                isReviewsLoading = false,
+                reviewAverageRating = 0.0,
+                reviewCount = 0,
+                reviews = emptyList(),
+                reviewsErrorMessage = null,
+                aiSummary = ReviewViewModel.getCachedAiSummary(movieId),
+                isAiSummaryLoading = false,
+                aiSummaryError = null
+            )
         }
         viewModelScope.launch {
             getMovieDetailUseCase(movieId).collect { resource ->
@@ -168,6 +214,124 @@ class MovieViewModel(
                             isLoading = false,
                             errorMessage = resource.message ?: "Không thể tải thông tin chi tiết phim"
                         )
+                    }
+                }
+            }
+        }
+        loadMovieReviews(movieId)
+        loadAiSummary(movieId)
+    }
+
+    fun loadMovieReviews(movieId: Long) {
+        if (movieId <= 0L || reviewRepository == null) return
+        viewModelScope.launch {
+            reviewRepository.getMovieReviews(movieId).collect { resource ->
+                when (resource) {
+                    is Resource.Loading -> {
+                        _detailUiState.value = _detailUiState.value.copy(
+                            isReviewsLoading = true,
+                            reviewsErrorMessage = null
+                        )
+                    }
+                    is Resource.Success -> {
+                        val data = resource.data
+                        _detailUiState.value = _detailUiState.value.copy(
+                            isReviewsLoading = false,
+                            reviewAverageRating = data.averageRating,
+                            reviewCount = data.reviewCount,
+                            reviews = data.reviews,
+                            reviewsErrorMessage = null
+                        )
+                    }
+                    is Resource.Error -> {
+                        _detailUiState.value = _detailUiState.value.copy(
+                            isReviewsLoading = false,
+                            reviewsErrorMessage = resource.message ?: "Không thể tải danh sách đánh giá"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadAiSummary(movieId: Long, forceRefresh: Boolean = false) {
+        if (movieId <= 0L) return
+        if (!forceRefresh) {
+            val cached = ReviewViewModel.getCachedAiSummary(movieId)
+            if (cached != null) {
+                _detailUiState.value = _detailUiState.value.copy(
+                    isAiSummaryLoading = false,
+                    aiSummary = cached,
+                    aiSummaryError = null
+                )
+                return
+            }
+        }
+        val ai = aiApi ?: return
+        viewModelScope.launch {
+            _detailUiState.value = _detailUiState.value.copy(
+                isAiSummaryLoading = true,
+                aiSummaryError = null
+            )
+            try {
+                val response = ai.getMovieReviewSummary(movieId)
+                if (response.isSuccess && response.data != null) {
+                    val summaryData = response.data
+                    ReviewViewModel.putCachedAiSummary(movieId, summaryData)
+                    _detailUiState.value = _detailUiState.value.copy(
+                        isAiSummaryLoading = false,
+                        aiSummary = summaryData,
+                        aiSummaryError = null
+                    )
+                } else {
+                    val err = response.message?.ifBlank { null }
+                        ?: "Dịch vụ AI đang bận hoặc đạt giới hạn lượt gọi (Rate Limit). Vui lòng bấm 🔄 để thử lại."
+                    _detailUiState.value = _detailUiState.value.copy(
+                        isAiSummaryLoading = false,
+                        aiSummaryError = err
+                    )
+                }
+            } catch (e: Exception) {
+                val err = e.message?.ifBlank { null }
+                    ?: "Không thể kết nối đến dịch vụ AI. Vui lòng bấm 🔄 để thử lại."
+                _detailUiState.value = _detailUiState.value.copy(
+                    isAiSummaryLoading = false,
+                    aiSummaryError = err
+                )
+            }
+        }
+    }
+
+    fun refreshAiSummary(movieId: Long) {
+        if (movieId <= 0L) return
+        ReviewViewModel.invalidateAiSummary(movieId)
+        _detailUiState.value = _detailUiState.value.copy(isAiSummaryLoading = true)
+        loadAiSummary(movieId, forceRefresh = true)
+    }
+
+    fun checkReviewEligibility(movieId: Long, onResult: (ReviewEligibility) -> Unit) {
+        val repo = reviewRepository
+        if (movieId <= 0L || repo == null) {
+            onResult(ReviewEligibility(eligible = false, message = "Không thể kiểm tra điều kiện đánh giá."))
+            return
+        }
+        viewModelScope.launch {
+            _detailUiState.value = _detailUiState.value.copy(isCheckingEligibility = true)
+            repo.checkEligibility(movieId).collect { res ->
+                when (res) {
+                    is Resource.Loading -> Unit
+                    is Resource.Success -> {
+                        val elig = res.data ?: ReviewEligibility(eligible = false, message = "Không xác định")
+                        _detailUiState.value = _detailUiState.value.copy(isCheckingEligibility = false)
+                        onResult(elig)
+                    }
+                    is Resource.Error -> {
+                        val fallback = ReviewEligibility(
+                            eligible = false,
+                            message = res.message ?: "Chưa thể kiểm tra điều kiện đánh giá"
+                        )
+                        _detailUiState.value = _detailUiState.value.copy(isCheckingEligibility = false)
+                        onResult(fallback)
                     }
                 }
             }
@@ -1106,7 +1270,9 @@ class MovieViewModel(
                     searchMoviesUseCase = app.useCaseModule.searchMoviesUseCase,
                     getCinemasUseCase = app.useCaseModule.getCinemasUseCase,
                     getShowtimesUseCase = app.useCaseModule.getShowtimesUseCase,
-                    authRepository = app.repositoryModule.authRepository
+                    authRepository = app.repositoryModule.authRepository,
+                    reviewRepository = app.repositoryModule.reviewRepository,
+                    aiApi = app.networkModule.aiApi
                 )
             }
         }

@@ -15,6 +15,7 @@ val Pink40 = Color(0xFF7D5260)
 // Brand / Primary
 val CineRedPrimary = Color(0xFFE50914)
 val CineRedGradientEnd = Color(0xFFB8050E)
+val CineOnPrimary = Color.White
 
 // Dynamic Background & Surface (Tự động đổi theo Sáng / Tối)
 val CineBackgroundDark: Color
@@ -64,7 +65,33 @@ val CineTextMuted: Color
     @ReadOnlyComposable
     get() = CineTheme.colors.textMuted
 
-// Status / Feedback
-val CineError = Color(0xFFFF5252)
-val CineSuccess = Color(0xFF4CAF50)
-val CineWarning = Color(0xFFF59E0B)
+// Status / Feedback (Tự động điều chỉnh độ tương phản theo Sáng / Tối)
+val CineError: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = CineTheme.colors.error
+
+val CineErrorContainer: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = CineTheme.colors.errorContainer
+
+val CineSuccess: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = CineTheme.colors.success
+
+val CineWarning: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = CineTheme.colors.warning
+
+val CineInfo: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = CineTheme.colors.info
+
+val CineGold: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = CineTheme.colors.goldAccent

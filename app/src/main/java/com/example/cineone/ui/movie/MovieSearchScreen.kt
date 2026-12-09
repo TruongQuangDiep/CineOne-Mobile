@@ -442,7 +442,7 @@ fun MovieSearchScreen(
                             text = tab.label,
                             fontSize = 12.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) CineTextWhite else CineTextGray,
+                            color = if (isSelected) CineOnPrimary else CineTextGray,
                             maxLines = 1
                         )
                     }
@@ -1040,7 +1040,7 @@ private fun ShowDateTabSection(
                     text = dateItem.dayOfWeek,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    color = if (selected) CineTextWhite else CineTextGray,
+                    color = if (selected) CineOnPrimary else CineTextGray,
                     maxLines = 1
                 )
                 Spacer(modifier = Modifier.height(2.dp))
@@ -1048,7 +1048,7 @@ private fun ShowDateTabSection(
                     text = dateItem.dayOfMonth,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = CineTextWhite
+                    color = if (selected) CineOnPrimary else CineTextWhite
                 )
             }
         }
@@ -1088,7 +1088,7 @@ private fun ShowDateTabSection(
                     text = slot.label,
                     fontSize = 12.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    color = if (selected) CineTextWhite else CineTextGray
+                    color = if (selected) CineOnPrimary else CineTextGray
                 )
             }
         }
@@ -1295,7 +1295,7 @@ private fun GenreChipItem(
             text = label,
             fontSize = 12.sp,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-            color = if (isSelected) CineTextWhite else CineTextGray
+            color = if (isSelected) CineOnPrimary else CineTextGray
         )
     }
 }
@@ -1440,7 +1440,7 @@ private fun ActionBookButton(
         shape = RoundedCornerShape(8.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = CineRedPrimary,
-            contentColor = CineTextWhite
+            contentColor = CineOnPrimary
         ),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
         modifier = Modifier.height(34.dp)

@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,10 +38,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -50,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
@@ -220,6 +225,7 @@ fun AssistantScreen(
                 AssistantWelcomeOverview(
                     userGreetingName = uiState.userGreetingName,
                     discoverySlides = uiState.discoverySlides,
+                    bannerPosterUrls = uiState.bannerPosterUrls,
                     quickSuggestions = uiState.quickSuggestions,
                     onPromptSelected = { prompt ->
                         dispatchPromptWithPermissionCheck(prompt)
@@ -370,6 +376,7 @@ fun AssistantScreen(
 private fun AssistantWelcomeOverview(
     userGreetingName: String,
     discoverySlides: List<DiscoveryBannerSlide>,
+    bannerPosterUrls: List<String>,
     quickSuggestions: List<QuickSuggestionItem>,
     onPromptSelected: (String) -> Unit
 ) {
@@ -411,8 +418,19 @@ private fun AssistantWelcomeOverview(
             modifier = Modifier.fillMaxWidth()
         ) { page ->
             val slide = discoverySlides[page]
+            val slidePosters = remember(bannerPosterUrls, page) {
+                if (bannerPosterUrls.isEmpty()) {
+                    emptyList()
+                } else {
+                    val count = minOf(3, bannerPosterUrls.size)
+                    (0 until count).map { idx ->
+                        bannerPosterUrls[(page * 3 + idx) % bannerPosterUrls.size]
+                    }
+                }
+            }
             DiscoveryBannerCard(
                 slide = slide,
+                posterUrls = slidePosters,
                 onTryPromptClick = { onPromptSelected(slide.promptToSend) }
             )
         }
@@ -515,8 +533,15 @@ private fun AssistantWelcomeOverview(
 @Composable
 private fun DiscoveryBannerCard(
     slide: DiscoveryBannerSlide,
+    posterUrls: List<String>,
     onTryPromptClick: () -> Unit
 ) {
+    val slideIcon = when (slide.index) {
+        1 -> Icons.Default.LocationOn
+        2 -> Icons.Default.LocalMovies
+        else -> Icons.Default.WorkspacePremium
+    }
+
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = CineSurfaceCard),
@@ -524,36 +549,191 @@ private fun DiscoveryBannerCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Khung Banner phía trên kèm nhãn "Khám phá cùng trợ lý CineOne (1/3)"
+            // Khung Banner collage poster phim thực tế trong app kèm nhãn chủ đề
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(126.dp)
                     .padding(10.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                CineSurfaceCard,
-                                CineInputBackground
-                            )
-                        )
-                    )
-                    .border(1.dp, CineBorder, RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.Center
+                    .height(144.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, CineBorder, RoundedCornerShape(12.dp))
             ) {
-                Box(
+                if (posterUrls.isNotEmpty()) {
+                    // Nền gradient điện ảnh tối + ánh đỏ nhẹ phía sau collage poster
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(0xFF12141D),
+                                        Color(0xFF2B0B12),
+                                        Color(0xFF151822)
+                                    )
+                                )
+                            )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        CineRedPrimary.copy(alpha = 0.28f),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(720f, 180f),
+                                    radius = 420f
+                                )
+                            )
+                    )
+
+                    // Collage 3 poster xếp quạt nghiêng ở nửa bên phải
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .width(172.dp),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        val leftPoster = posterUrls.getOrNull(1)
+                        val rightPoster = posterUrls.getOrNull(2)
+                        val centerPoster = posterUrls[0]
+
+                        if (leftPoster != null) {
+                            MoviePosterBox(
+                                posterUrl = leftPoster,
+                                title = "",
+                                modifier = Modifier
+                                    .offset(x = (-78).dp, y = 8.dp)
+                                    .size(width = 56.dp, height = 84.dp)
+                                    .zIndex(1f)
+                                    .graphicsLayer { rotationZ = -10f }
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                            )
+                        }
+                        if (rightPoster != null) {
+                            MoviePosterBox(
+                                posterUrl = rightPoster,
+                                title = "",
+                                modifier = Modifier
+                                    .offset(x = (-10).dp, y = 10.dp)
+                                    .size(width = 56.dp, height = 84.dp)
+                                    .zIndex(1f)
+                                    .graphicsLayer { rotationZ = 10f }
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                            )
+                        }
+                        MoviePosterBox(
+                            posterUrl = centerPoster,
+                            title = "",
+                            modifier = Modifier
+                                .offset(x = (-42).dp, y = 2.dp)
+                                .size(width = 66.dp, height = 98.dp)
+                                .zIndex(2f)
+                                .graphicsLayer { rotationZ = -2f }
+                                .clip(RoundedCornerShape(9.dp))
+                                .border(1.5.dp, Color.White.copy(alpha = 0.50f), RoundedCornerShape(9.dp))
+                        )
+                    }
+
+                    // Lớp phủ gradient từ trái sang phải giúp chữ bên trái đọc rõ trên mọi nền
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color(0xF010121A),
+                                        Color(0xCC10121A),
+                                        Color(0x3310121A),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = slide.bannerResId),
+                        contentDescription = slide.headline,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color(0xDD0B0D14),
+                                        Color(0x880B0D14),
+                                        Color(0x1A0B0D14)
+                                    )
+                                )
+                            )
+                    )
+                }
+
+                // Badge góc trên trái
+                Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(CineBackgroundDark.copy(alpha = 0.75f))
-                        .border(1.dp, CineBorder, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xB30F1014))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = Color(0xFFFBBF24),
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = slide.badgeText,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = CineTextWhite
+                        color = Color.White
+                    )
+                }
+
+                // Tag chủ đề + Headline góc dưới trái
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth(0.58f)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = slideIcon,
+                            contentDescription = null,
+                            tint = Color(0xFFFBBF24),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = slide.tagText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFFDE68A),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = slide.headline,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 2,
+                        lineHeight = 19.sp
                     )
                 }
             }
@@ -738,7 +918,7 @@ private fun UserChatBubble(message: AiMessage) {
                 Text(
                     text = message.content,
                     fontSize = 14.sp,
-                    color = CineTextWhite,
+                    color = CineOnPrimary,
                     lineHeight = 20.sp
                 )
                 if (message.timestamp.isNotBlank()) {
@@ -746,7 +926,7 @@ private fun UserChatBubble(message: AiMessage) {
                     Text(
                         text = message.timestamp,
                         fontSize = 10.sp,
-                        color = CineTextWhite.copy(alpha = 0.75f),
+                        color = CineOnPrimary.copy(alpha = 0.80f),
                         modifier = Modifier.align(Alignment.End)
                     )
                 }
@@ -1270,7 +1450,7 @@ private fun SuggestedMovieChatCard(
                                 text = "Đặt vé",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = CineTextWhite
+                                color = CineOnPrimary
                             )
                         }
                     }
@@ -1390,11 +1570,13 @@ private fun AssistantBottomInputBar(
 ) {
     Surface(
         color = CineBackgroundDark,
-        modifier = Modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Column {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+        ) {
             HorizontalDivider(color = CineDivider, thickness = 1.dp)
             Row(
                 modifier = Modifier
@@ -1462,7 +1644,7 @@ private fun AssistantBottomInputBar(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Gửi yêu cầu",
-                        tint = if (canSend) CineTextWhite else CineTextGray,
+                        tint = if (canSend) CineOnPrimary else CineTextGray,
                         modifier = Modifier.size(20.dp)
                     )
                 }

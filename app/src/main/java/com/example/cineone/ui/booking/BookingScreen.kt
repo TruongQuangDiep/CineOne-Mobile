@@ -102,52 +102,55 @@ fun BookingScreen(
         bottomBar = {
             Surface(
                 color = CineSurfaceCard,
-                tonalElevation = 8.dp,
-                border = BorderStroke(1.dp, CineBorder)
+                tonalElevation = 0.dp
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Tổng thanh toán", color = CineTextGray, fontSize = 12.sp)
-                        Text(
-                            text = currencyFormatter.format(uiState.finalAmount),
-                            color = CineRedPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 20.sp
-                        )
-                    }
-                    Button(
-                        onClick = {
-                            val isPhoneVerified = sessionManager.isPhoneVerified()
-                            if (!isPhoneVerified) {
-                                showPhoneVerificationDialog = true
-                            } else {
-                                viewModel.confirmBooking { booking ->
-                                    navController.navigate(
-                                        Screen.Payment.createRoute(
-                                            bookingId = booking.bookingId,
-                                            bookingCode = booking.bookingCode,
-                                            amount = uiState.finalAmount,
-                                            movieTitle = uiState.movieTitle
-                                        )
-                                    )
-                                }
-                            }
-                        },
-                        enabled = !uiState.isLoading,
-                        colors = ButtonDefaults.buttonColors(containerColor = CineRedPrimary),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(48.dp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = CineBorder, thickness = 1.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (uiState.isLoading) {
-                            CircularProgressIndicator(color = CineTextWhite, modifier = Modifier.size(20.dp))
-                        } else {
-                            Text("Tiếp tục thanh toán", color = CineTextWhite, fontWeight = FontWeight.Bold)
+                        Column {
+                            Text("Tổng thanh toán", color = CineTextGray, fontSize = 12.sp)
+                            Text(
+                                text = currencyFormatter.format(uiState.finalAmount),
+                                color = CineRedPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                val isPhoneVerified = sessionManager.isPhoneVerified()
+                                if (!isPhoneVerified) {
+                                    showPhoneVerificationDialog = true
+                                } else {
+                                    viewModel.confirmBooking { booking ->
+                                        navController.navigate(
+                                            Screen.Payment.createRoute(
+                                                bookingId = booking.bookingId,
+                                                bookingCode = booking.bookingCode,
+                                                amount = uiState.finalAmount,
+                                                movieTitle = uiState.movieTitle
+                                            )
+                                        )
+                                    }
+                                }
+                            },
+                            enabled = !uiState.isLoading,
+                            colors = ButtonDefaults.buttonColors(containerColor = CineRedPrimary),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            if (uiState.isLoading) {
+                                CircularProgressIndicator(color = CineOnPrimary, modifier = Modifier.size(20.dp))
+                            } else {
+                                Text("Tiếp tục thanh toán", color = CineOnPrimary, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -171,7 +174,12 @@ fun BookingScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(16.dp)
+            ) {
                         Text(uiState.movieTitle.ifBlank { "Tên phim" }, color = CineTextWhite, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                         Spacer(Modifier.height(8.dp))
                         HorizontalDivider(color = CineDivider)
@@ -202,7 +210,12 @@ fun BookingScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
+                        Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(16.dp)
+            ) {
                             Text("Combo Bắp Nước", color = CineTextWhite, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                             Spacer(Modifier.height(8.dp))
                             Text(uiState.foodSummary, color = CineTextGray, fontSize = 14.sp)
@@ -223,7 +236,12 @@ fun BookingScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(16.dp)
+            ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.ConfirmationNumber, contentDescription = null, tint = CineRedPrimary, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
@@ -287,7 +305,7 @@ fun BookingScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(Color(0xFF331111), RoundedCornerShape(8.dp))
+                                    .background(CineErrorContainer, RoundedCornerShape(8.dp))
                                     .border(1.dp, CineRedPrimary, RoundedCornerShape(8.dp))
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -353,7 +371,12 @@ fun BookingScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(16.dp)
+            ) {
                         Text("Phương thức thanh toán", color = CineTextWhite, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Spacer(Modifier.height(12.dp))
                         Row(
@@ -388,7 +411,12 @@ fun BookingScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(16.dp)
+            ) {
                         Text("Chi tiết thanh toán", color = CineTextWhite, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Spacer(Modifier.height(10.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -430,7 +458,12 @@ fun BookingScreen(
             onDismissRequest = { showVoucherBottomSheet = false },
             containerColor = CineSurfaceCard
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(16.dp)
+            ) {
                 Text("Kho Voucher khả dụng", color = CineTextWhite, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Spacer(Modifier.height(12.dp))
                 if (uiState.availableVouchers.isEmpty()) {
@@ -459,7 +492,7 @@ fun BookingScreen(
                                         if (voucher.applicableTierNames.isNotEmpty()) {
                                             Text(
                                                 text = "Dành riêng cho: ${voucher.applicableTierNames.joinToString(", ")}",
-                                                color = Color(0xFFFFB300),
+                                                color = CineGold,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Medium
                                             )

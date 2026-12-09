@@ -238,7 +238,8 @@ private fun NotificationItemCard(
     item: Notification,
     onClick: () -> Unit
 ) {
-    val meta = remember(item.type) { notificationMeta(item.type) }
+    val isDark = CineTheme.colors.isDark
+    val meta = remember(item.type, isDark) { notificationMeta(item.type, isDark) }
 
     Row(
         modifier = Modifier
@@ -337,26 +338,26 @@ data class NotificationVisualMeta(
     val label: String
 )
 
-internal fun notificationMeta(type: String): NotificationVisualMeta {
+internal fun notificationMeta(type: String, isDark: Boolean = true): NotificationVisualMeta {
     return when (type.trim().uppercase()) {
         "BOOKING", "TICKET" -> NotificationVisualMeta(
             icon = Icons.Outlined.ConfirmationNumber,
-            tint = Color(0xFF4CAF50),
+            tint = if (isDark) Color(0xFF4CAF50) else Color(0xFF15803D),
             label = "Đặt vé"
         )
         "PAYMENT" -> NotificationVisualMeta(
             icon = Icons.Outlined.ReceiptLong,
-            tint = Color(0xFF3B82F6),
+            tint = if (isDark) Color(0xFF3B82F6) else Color(0xFF2563EB),
             label = "Thanh toán"
         )
         "PROMOTION" -> NotificationVisualMeta(
             icon = Icons.Outlined.Campaign,
-            tint = Color(0xFFF59E0B),
+            tint = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706),
             label = "Khuyến mãi"
         )
         "REMINDER" -> NotificationVisualMeta(
             icon = Icons.Outlined.EventAvailable,
-            tint = Color(0xFFA855F7),
+            tint = if (isDark) Color(0xFFA855F7) else Color(0xFF7C3AED),
             label = "Nhắc lịch"
         )
         else -> NotificationVisualMeta(

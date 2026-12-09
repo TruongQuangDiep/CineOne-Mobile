@@ -26,10 +26,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.navigation.NavController
 import com.example.cineone.CineOneApp
 import com.example.cineone.R
 import com.example.cineone.navigation.Screen
+import com.example.cineone.ui.theme.CineTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -40,6 +42,7 @@ fun SplashScreen(
     navController: NavController
 ) {
     val splashBg = Color(0xFF0F1014)
+    val cineColors = CineTheme.colors
     val context = LocalContext.current
     val view = LocalView.current
 
@@ -56,15 +59,28 @@ fun SplashScreen(
         label = "momo_style_splash_alpha"
     )
 
-    DisposableEffect(view) {
+    DisposableEffect(view, cineColors) {
         val window = (view.context as? Activity)?.window
         val darkArgb = splashBg.toArgb()
-        window?.statusBarColor = darkArgb
-        window?.navigationBarColor = darkArgb
+        if (window != null) {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = darkArgb
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = darkArgb
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = false
+            insetsController.isAppearanceLightNavigationBars = false
+        }
         onDispose {
-            window?.setBackgroundDrawableResource(R.color.cine_background_dark)
-            window?.statusBarColor = darkArgb
-            window?.navigationBarColor = darkArgb
+            if (window != null) {
+                @Suppress("DEPRECATION")
+                window.statusBarColor = cineColors.background.toArgb()
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = cineColors.surface.toArgb()
+                val insetsController = WindowCompat.getInsetsController(window, view)
+                insetsController.isAppearanceLightStatusBars = !cineColors.isDark
+                insetsController.isAppearanceLightNavigationBars = !cineColors.isDark
+            }
         }
     }
 

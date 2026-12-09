@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.cineone.ui.theme.CineOnPrimary
 import com.example.cineone.ui.theme.CineRedPrimary
 import com.example.cineone.ui.theme.CineSurfaceCard
 import com.example.cineone.ui.theme.CineTextGray
@@ -74,7 +75,7 @@ fun MissingHomeLocationDialog(
             ) {
                 Text(
                     text = "Thêm địa chỉ nhà",
-                    color = CineTextWhite,
+                    color = CineOnPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp
                 )

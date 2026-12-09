@@ -168,6 +168,7 @@ fun VoucherScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .padding(horizontal = 24.dp, vertical = 12.dp)
                         .padding(bottom = 32.dp)
                 ) {
@@ -315,7 +316,7 @@ fun VoucherCardItem(
             if (voucher.applicableTierNames.isNotEmpty()) {
                 Text(
                     text = "Áp dụng: ${voucher.applicableTierNames.joinToString(", ")}",
-                    color = Color(0xFFFFB300), // Màu vàng nổi bật
+                    color = CineGold, // Màu vàng nổi bật
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 11.sp
                 )

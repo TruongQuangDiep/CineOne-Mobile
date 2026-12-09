@@ -1,5 +1,11 @@
 package com.example.cineone.domain.model
 
+data class CastMember(
+    val name: String,
+    val avatarUrl: String = "",
+    val character: String = ""
+)
+
 data class Movie(
     val movieId: Long,
     val title: String,
@@ -14,6 +20,7 @@ data class Movie(
     val country: String = "",
     val director: String = "",
     val castInfo: String = "",
+    val castMembers: List<CastMember> = emptyList(),
     val status: String = "NOW_SHOWING",
 ) {
     val posterUrl: String get() = poster

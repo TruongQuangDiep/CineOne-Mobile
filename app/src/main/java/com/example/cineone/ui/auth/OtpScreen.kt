@@ -208,9 +208,9 @@ fun OtpScreen(
                     enabled = !uiState.isLoading
                 ) {
                     if (uiState.isLoading) {
-                        CircularProgressIndicator(color = CineTextWhite, modifier = Modifier.size(24.dp))
+                        CircularProgressIndicator(color = CineOnPrimary, modifier = Modifier.size(24.dp))
                     } else {
-                        Text("Xác nhận", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = CineTextWhite)
+                        Text("Xác nhận", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = CineOnPrimary)
                     }
                 }
             }

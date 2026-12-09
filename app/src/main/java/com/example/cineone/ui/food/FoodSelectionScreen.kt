@@ -103,70 +103,71 @@ fun FoodSelectionScreen(
             // THANH TỔNG TẠM TÍNH Ở ĐÁY MÀN HÌNH
             Surface(
                 color = CineSurfaceCard,
-                tonalElevation = 8.dp,
-                border = CardDefaults.outlinedCardBorder().copy(
-                    brush = androidx.compose.ui.graphics.SolidColor(CineBorder)
-                )
+                tonalElevation = 0.dp
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = CineBorder, thickness = 1.dp)
+                    Row(
                         modifier = Modifier
-                            .clickable { showBottomSheet = true }
-                            .padding(end = 8.dp)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            modifier = Modifier
+                                .clickable { showBottomSheet = true }
+                                .padding(end = 8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Xem chi tiết đơn hàng",
+                                    fontSize = 12.sp,
+                                    color = CineTextGray
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.KeyboardArrowUp,
+                                    contentDescription = null,
+                                    tint = CineTextGray,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                             Text(
-                                text = "Xem chi tiết đơn hàng",
-                                fontSize = 12.sp,
-                                color = CineTextGray
-                            )
-                            Icon(
-                                imageVector = Icons.Default.KeyboardArrowUp,
-                                contentDescription = null,
-                                tint = CineTextGray,
-                                modifier = Modifier.size(16.dp)
+                                text = currencyFormatter.format(uiState.grandTotalPrice),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CineRedPrimary
                             )
                         }
-                        Text(
-                            text = currencyFormatter.format(uiState.grandTotalPrice),
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = CineRedPrimary
-                        )
-                    }
 
-                    Button(
-                        onClick = {
-                            val fnbSummary = uiState.cartItems.entries.joinToString(", ") { entry ->
-                                val item = uiState.fnbs.find { it.fnbId == entry.key }
-                                "${item?.name ?: "Combo"} x${entry.value}"
-                            }
-                            navController.navigate(
-                                Screen.Booking.createRoute(
-                                    showtimeId = showtimeId,
-                                    cinemaId = cinemaId,
-                                    movieTitle = movieTitle,
-                                    cinemaName = cinemaName,
-                                    startTime = startTime,
-                                    seatNames = seatNames,
-                                    seatPrice = seatPrice.toLong(),
-                                    foodPrice = uiState.foodTotalPrice.toLong(),
-                                    foodSummary = fnbSummary,
-                                    foodCart = uiState.cartItems
+                        Button(
+                            onClick = {
+                                val fnbSummary = uiState.cartItems.entries.joinToString(", ") { entry ->
+                                    val item = uiState.fnbs.find { it.fnbId == entry.key }
+                                    "${item?.name ?: "Combo"} x${entry.value}"
+                                }
+                                navController.navigate(
+                                    Screen.Booking.createRoute(
+                                        showtimeId = showtimeId,
+                                        cinemaId = cinemaId,
+                                        movieTitle = movieTitle,
+                                        cinemaName = cinemaName,
+                                        startTime = startTime,
+                                        seatNames = seatNames,
+                                        seatPrice = seatPrice.toLong(),
+                                        foodPrice = uiState.foodTotalPrice.toLong(),
+                                        foodSummary = fnbSummary,
+                                        foodCart = uiState.cartItems
+                                    )
                                 )
-                            )
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = CineRedPrimary),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Text("Thanh toán", color = CineTextWhite, fontWeight = FontWeight.Bold)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = CineRedPrimary),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Text("Thanh toán", color = CineOnPrimary, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -228,6 +229,7 @@ fun FoodSelectionScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .navigationBarsPadding()
                             .padding(horizontal = 20.dp)
                             .padding(bottom = 32.dp)
                     ) {
@@ -472,7 +474,7 @@ fun FnbItemCard(
                     Icon(
                         imageVector = Icons.Default.Add,
                         contentDescription = "Tăng",
-                        tint = CineTextWhite,
+                        tint = CineOnPrimary,
                         modifier = Modifier.size(14.dp)
                     )
                 }

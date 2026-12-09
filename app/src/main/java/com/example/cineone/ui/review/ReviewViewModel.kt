@@ -17,7 +17,9 @@ import com.example.cineone.domain.repository.ReviewRepository
 import com.example.cineone.domain.usecase.CreateReviewUseCase
 import com.example.cineone.domain.usecase.GetMoviesUseCase
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -409,6 +411,19 @@ class ReviewViewModel(
     companion object {
         private val aiSummaryCache = java.util.concurrent.ConcurrentHashMap<Long, ReviewSummaryResponseDto>()
         private val reviewUpdateEvent = kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 1)
+
+        internal val reviewUpdates: SharedFlow<Long>
+            get() = reviewUpdateEvent.asSharedFlow()
+
+        internal fun getCachedAiSummary(movieId: Long): ReviewSummaryResponseDto? = aiSummaryCache[movieId]
+
+        internal fun putCachedAiSummary(movieId: Long, summary: ReviewSummaryResponseDto) {
+            aiSummaryCache[movieId] = summary
+        }
+
+        internal fun invalidateAiSummary(movieId: Long) {
+            aiSummaryCache.remove(movieId)
+        }
 
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
