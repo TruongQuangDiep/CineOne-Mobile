@@ -135,13 +135,18 @@ class AuthRepositoryImpl(
             }
             val currentCached = sessionManager.fetchCachedUser()
             val safeFullName = fullName.ifBlank { currentCached?.fullName.orEmpty() }
-            val safePhone = phone ?: currentCached?.phone
+            val safePhone = phone?.trim() ?: currentCached?.phone
+            val safePhoneVerified = if (safePhone.isNullOrBlank()) {
+                false
+            } else {
+                phoneVerified ?: sessionManager.isPhoneVerified()
+            }
             val requestDto = UserDto(
                 fullName = safeFullName,
                 phone = safePhone,
                 dateOfBirth = dateOfBirth ?: sessionManager.fetchUserDateOfBirth(),
                 address = address ?: currentCached?.address,
-                phoneVerified = phoneVerified ?: sessionManager.isPhoneVerified()
+                phoneVerified = safePhoneVerified
             )
             val response = authApi.updateProfile(requestDto)
             if (response.isSuccess && response.data != null) {

@@ -39,6 +39,7 @@ import com.example.cineone.navigation.Screen
 import com.example.cineone.ui.common.EmptyView
 import com.example.cineone.ui.common.ErrorView
 import com.example.cineone.ui.common.CinemaListSkeleton
+import com.example.cineone.ui.common.MissingHomeLocationDialog
 import com.example.cineone.ui.movie.CinemaBrandBadgeBox
 import com.example.cineone.ui.theme.*
 
@@ -73,6 +74,19 @@ fun CinemaListScreen(
 
     LaunchedEffect(Unit) {
         viewModel.loadCinemasIfNeeded()
+    }
+
+    val savedStateHandle = navController?.currentBackStackEntry?.savedStateHandle
+    val updatedHomeAddrFlow = remember(savedStateHandle) {
+        savedStateHandle?.getStateFlow<String?>("updated_home_address", null)
+    }
+    val updatedHomeAddr by updatedHomeAddrFlow?.collectAsState() ?: remember { mutableStateOf(null) }
+    LaunchedEffect(updatedHomeAddr) {
+        val addr = updatedHomeAddr?.trim().orEmpty()
+        if (addr.isNotBlank()) {
+            savedStateHandle?.remove<String>("updated_home_address")
+            viewModel.applyHomeAddress(context, addr)
+        }
     }
 
     val locationButtonLabel = when (uiState.locationMode) {
@@ -356,12 +370,34 @@ fun CinemaListScreen(
         }
 
         if (!uiState.locationStatusMessage.isNullOrBlank()) {
-            Text(
-                text = uiState.locationStatusMessage!!,
-                fontSize = 11.sp,
-                color = CineTextGray,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = uiState.locationStatusMessage!!,
+                    fontSize = 11.sp,
+                    color = CineTextGray,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (uiState.isMissingHomeAddress && navController != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Thêm địa chỉ",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = CineRedPrimary,
+                        modifier = Modifier.clickable {
+                            navController.navigate(Screen.HomeLocationSetup.route)
+                        }
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -496,5 +532,15 @@ fun CinemaListScreen(
                 }
             }
         }
+    }
+
+    if (uiState.showMissingHomeAddressDialog) {
+        MissingHomeLocationDialog(
+            onDismiss = { viewModel.dismissMissingHomeAddressDialog() },
+            onAddHomeAddress = {
+                viewModel.dismissMissingHomeAddressDialog()
+                navController?.navigate(Screen.HomeLocationSetup.route)
+            }
+        )
     }
 }

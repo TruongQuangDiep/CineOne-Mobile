@@ -64,6 +64,8 @@ data class ShowtimeUiState(
     val homeLon: Double? = null,
     val homeAddress: String = "",
     val locationStatusMessage: String? = null,
+    val isMissingHomeAddress: Boolean = false,
+    val showMissingHomeAddressDialog: Boolean = false,
     val cinemaGroups: List<CinemaShowtimeGroupItem> = emptyList(),
     val showtimesByCinema: Map<String, List<Showtime>> = emptyMap(),
     val errorMessage: String? = null
@@ -262,7 +264,9 @@ class ShowtimeViewModel(
         _uiState.value = _uiState.value.copy(
             locationMode = LocationFilterMode.NONE,
             selectedCity = "",
-            locationStatusMessage = null
+            locationStatusMessage = null,
+            isMissingHomeAddress = false,
+            showMissingHomeAddressDialog = false
         )
         recomputeFilteredGroups()
     }
@@ -276,7 +280,9 @@ class ShowtimeViewModel(
         _uiState.value = _uiState.value.copy(
             locationMode = LocationFilterMode.PROVINCE,
             selectedCity = clean,
-            locationStatusMessage = "Tỉnh/TP: $clean"
+            locationStatusMessage = "Tỉnh/TP: $clean",
+            isMissingHomeAddress = false,
+            showMissingHomeAddressDialog = false
         )
         recomputeFilteredGroups()
     }
@@ -295,12 +301,16 @@ class ShowtimeViewModel(
                     selectedCity = "",
                     currentLat = lat,
                     currentLon = lon,
-                    locationStatusMessage = "Đang sắp xếp theo Vị trí gần tôi"
+                    locationStatusMessage = "Đang sắp xếp theo Vị trí gần tôi",
+                    isMissingHomeAddress = false,
+                    showMissingHomeAddressDialog = false
                 )
             } else {
                 _uiState.value = _uiState.value.copy(
                     locationMode = LocationFilterMode.NONE,
-                    locationStatusMessage = "Không thể xác định tọa độ GPS"
+                    locationStatusMessage = "Không thể xác định tọa độ GPS",
+                    isMissingHomeAddress = false,
+                    showMissingHomeAddressDialog = false
                 )
             }
             recomputeFilteredGroups()
@@ -310,8 +320,37 @@ class ShowtimeViewModel(
     fun onLocationPermissionDenied() {
         _uiState.value = _uiState.value.copy(
             locationMode = LocationFilterMode.NONE,
-            locationStatusMessage = "Vui lòng cấp quyền GPS để lọc rạp gần bạn"
+            locationStatusMessage = "Vui lòng cấp quyền GPS để lọc rạp gần bạn",
+            isMissingHomeAddress = false,
+            showMissingHomeAddressDialog = false
         )
+    }
+
+    fun dismissMissingHomeAddressDialog() {
+        _uiState.value = _uiState.value.copy(
+            showMissingHomeAddressDialog = false
+        )
+    }
+
+    fun applyHomeAddress(context: Context, address: String) {
+        val cleanAddr = address.trim()
+        if (cleanAddr.isBlank()) return
+        viewModelScope.launch {
+            val coords = withContext(Dispatchers.IO) {
+                LocationUtils.resolveAddressCoordinates(context, cleanAddr, allCinemas)
+            }
+            _uiState.value = _uiState.value.copy(
+                locationMode = LocationFilterMode.HOME_LOCATION,
+                selectedCity = "",
+                homeAddress = cleanAddr,
+                homeLat = coords?.first,
+                homeLon = coords?.second,
+                locationStatusMessage = "Vị trí nhà: $cleanAddr",
+                isMissingHomeAddress = false,
+                showMissingHomeAddressDialog = false
+            )
+            recomputeFilteredGroups()
+        }
     }
 
     fun activateHomeLocation(context: Context) {
@@ -323,7 +362,9 @@ class ShowtimeViewModel(
         if (repo == null || !isLoggedIn) {
             _uiState.value = _uiState.value.copy(
                 locationMode = LocationFilterMode.NONE,
-                locationStatusMessage = "Vui lòng đăng nhập để lọc theo Vị trí gần nhà"
+                locationStatusMessage = "Vui lòng đăng nhập để lọc theo Vị trí gần nhà",
+                isMissingHomeAddress = false,
+                showMissingHomeAddressDialog = false
             )
             return
         }
@@ -342,13 +383,17 @@ class ShowtimeViewModel(
                             homeAddress = addr,
                             homeLat = coords?.first,
                             homeLon = coords?.second,
-                            locationStatusMessage = "Vị trí nhà: $addr"
+                            locationStatusMessage = "Vị trí nhà: $addr",
+                            isMissingHomeAddress = false,
+                            showMissingHomeAddressDialog = false
                         )
                         recomputeFilteredGroups()
                     } else {
                         _uiState.value = _uiState.value.copy(
                             locationMode = LocationFilterMode.NONE,
-                            locationStatusMessage = "Chưa có địa chỉ nhà trong hồ sơ cá nhân"
+                            locationStatusMessage = "Chưa có địa chỉ nhà trong hồ sơ cá nhân",
+                            isMissingHomeAddress = true,
+                            showMissingHomeAddressDialog = true
                         )
                     }
                 }

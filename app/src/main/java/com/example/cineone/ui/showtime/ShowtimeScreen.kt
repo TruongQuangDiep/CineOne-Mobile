@@ -40,6 +40,7 @@ import com.example.cineone.core.util.LocationUtils
 import com.example.cineone.core.util.TimeSlotFilter
 import com.example.cineone.domain.model.Showtime
 import com.example.cineone.navigation.Screen
+import com.example.cineone.ui.common.MissingHomeLocationDialog
 import com.example.cineone.ui.common.ShowtimeListSkeleton
 import com.example.cineone.ui.movie.CinemaBrandBadgeBox
 import com.example.cineone.ui.theme.*
@@ -124,6 +125,19 @@ fun ShowtimeScreen(
                 initialEndInclusive = initialEndInclusive,
                 context = context
             )
+        }
+    }
+
+    val savedStateHandle = navController.currentBackStackEntry?.savedStateHandle
+    val updatedHomeAddrFlow = remember(savedStateHandle) {
+        savedStateHandle?.getStateFlow<String?>("updated_home_address", null)
+    }
+    val updatedHomeAddr by updatedHomeAddrFlow?.collectAsState() ?: remember { mutableStateOf(null) }
+    LaunchedEffect(updatedHomeAddr) {
+        val addr = updatedHomeAddr?.trim().orEmpty()
+        if (addr.isNotBlank()) {
+            savedStateHandle?.remove<String>("updated_home_address")
+            viewModel.applyHomeAddress(context, addr)
         }
     }
 
@@ -453,6 +467,37 @@ fun ShowtimeScreen(
                 }
             }
 
+            if (!uiState.locationStatusMessage.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = uiState.locationStatusMessage!!,
+                        fontSize = 11.sp,
+                        color = CineTextGray,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (uiState.isMissingHomeAddress) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Thêm địa chỉ",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = CineRedPrimary,
+                            modifier = Modifier.clickable {
+                                navController.navigate(Screen.HomeLocationSetup.route)
+                            }
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
 
             Box(
@@ -545,6 +590,16 @@ fun ShowtimeScreen(
                 }
             }
         }
+    }
+
+    if (uiState.showMissingHomeAddressDialog) {
+        MissingHomeLocationDialog(
+            onDismiss = { viewModel.dismissMissingHomeAddressDialog() },
+            onAddHomeAddress = {
+                viewModel.dismissMissingHomeAddressDialog()
+                navController.navigate(Screen.HomeLocationSetup.route)
+            }
+        )
     }
 }
 

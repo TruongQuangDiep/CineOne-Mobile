@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -317,6 +318,16 @@ fun SeatSelectionScreen(
     }
 }
 
+private val SeatNormalBorder = Color(0xFF4B5563)
+private val SeatVipBg = Color(0xFF382E1E)
+private val SeatVipBorder = Color(0xFFF59E0B)
+private val SeatHeldBg = Color(0xFF4C1D95)
+private val SeatHeldBorder = Color(0xFF8B5CF6)
+private val SeatHeldText = Color(0xFFF3E8FF)
+private val SeatBookedBg = Color(0xFF3F434D)
+private val SeatBookedBorder = Color(0xFF525866)
+private val SeatBookedIcon = Color(0xFFD1D5DB)
+
 // Composable vẽ từng ô ghế
 @Composable
 fun SeatItemView(
@@ -329,11 +340,11 @@ fun SeatItemView(
     val isVip = seat.seatType.equals("VIP", ignoreCase = true)
 
     val (bg, border, textCol) = when {
-        isBooked -> Triple(Color(0xFF2B2D33), Color(0xFF3A3D47), Color(0xFF6B7280)) // Đã đặt: Xám tối
-        isHeldByOther -> Triple(Color(0xFF7A1C1C), Color(0xFFE50914), CineTextWhite) // Người khác giữ: Đỏ viền sáng
-        isSelected -> Triple(CineRedPrimary, CineRedPrimary, CineTextWhite)           // Tôi đang chọn: Đỏ chuẩn
-        isVip -> Triple(Color(0xFF382E1E), Color(0xFFF59E0B), Color(0xFFF59E0B))     // VIP trống: Vàng/Cam
-        else -> Triple(CineInputBackground, CineBorder, CineTextWhite)                // Thường trống: Đen viền
+        isBooked -> Triple(SeatBookedBg, SeatBookedBorder, SeatBookedIcon)      // Đã đặt: Xám + dấu X
+        isHeldByOther -> Triple(SeatHeldBg, SeatHeldBorder, SeatHeldText)       // Người khác giữ: Tím
+        isSelected -> Triple(CineRedPrimary, CineRedPrimary, CineTextWhite)     // Tôi đang chọn: Đỏ chuẩn
+        isVip -> Triple(SeatVipBg, SeatVipBorder, SeatVipBorder)                // VIP trống: Vàng/Cam
+        else -> Triple(CineInputBackground, SeatNormalBorder, CineTextWhite)    // Thường trống: Đen viền xám rõ
     }
 
     Box(
@@ -345,12 +356,21 @@ fun SeatItemView(
             .clickable(enabled = !isBooked && !isHeldByOther) { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = seat.seatNumber.toString(),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = textCol
-        )
+        if (isBooked) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "Đã đặt",
+                tint = textCol,
+                modifier = Modifier.size(16.dp)
+            )
+        } else {
+            Text(
+                text = seat.seatNumber.toString(),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = textCol
+            )
+        }
     }
 }
 
@@ -389,30 +409,63 @@ fun ScreenArcHeader() {
 // Composable: Chú thích loại ghế dưới đáy
 @Composable
 fun SeatLegendBar() {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        LegendItem(color = CineInputBackground, border = CineBorder, label = "Thường")
-        LegendItem(color = Color(0xFF382E1E), border = Color(0xFFF59E0B), label = "VIP")
-        LegendItem(color = CineRedPrimary, border = CineRedPrimary, label = "Đang chọn")
-        LegendItem(color = Color(0xFF7A1C1C), border = Color(0xFFE50914), label = "Đang giữ")
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LegendItem(color = CineInputBackground, border = SeatNormalBorder, label = "Thường")
+            LegendItem(color = SeatVipBg, border = SeatVipBorder, label = "VIP")
+            LegendItem(color = CineRedPrimary, border = CineRedPrimary, label = "Đang chọn")
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LegendItem(color = SeatHeldBg, border = SeatHeldBorder, label = "Đang giữ")
+            LegendItem(
+                color = SeatBookedBg,
+                border = SeatBookedBorder,
+                label = "Đã đặt",
+                showCloseIcon = true,
+                iconTint = SeatBookedIcon
+            )
+        }
     }
 }
 
 @Composable
-fun LegendItem(color: Color, border: Color, label: String) {
+fun LegendItem(
+    color: Color,
+    border: Color,
+    label: String,
+    showCloseIcon: Boolean = false,
+    iconTint: Color = CineTextWhite
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
                 .size(14.dp)
                 .clip(RoundedCornerShape(3.dp))
                 .background(color)
-                .border(1.dp, border, RoundedCornerShape(3.dp))
-        )
+                .border(1.dp, border, RoundedCornerShape(3.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (showCloseIcon) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(10.dp)
+                )
+            }
+        }
         Spacer(modifier = Modifier.width(6.dp))
         Text(text = label, fontSize = 11.sp, color = CineTextGray)
     }

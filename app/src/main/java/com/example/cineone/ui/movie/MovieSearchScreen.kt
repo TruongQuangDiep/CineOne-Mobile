@@ -50,6 +50,7 @@ import com.example.cineone.navigation.Screen
 import com.example.cineone.ui.common.CinemaListSkeleton
 import com.example.cineone.ui.common.EmptyView
 import com.example.cineone.ui.common.ErrorView
+import com.example.cineone.ui.common.MissingHomeLocationDialog
 import com.example.cineone.ui.common.MovieGridSkeleton
 import com.example.cineone.ui.common.ShowtimeListSkeleton
 import com.example.cineone.ui.showtime.DateItem
@@ -146,6 +147,19 @@ fun MovieSearchScreen(
                 initialEndInclusive = initialEndInclusive,
                 context = context
             )
+        }
+    }
+
+    val savedStateHandle = navController?.currentBackStackEntry?.savedStateHandle
+    val updatedHomeAddrFlow = remember(savedStateHandle) {
+        savedStateHandle?.getStateFlow<String?>("updated_home_address", null)
+    }
+    val updatedHomeAddr by updatedHomeAddrFlow?.collectAsState() ?: remember { mutableStateOf(null) }
+    LaunchedEffect(updatedHomeAddr) {
+        val addr = updatedHomeAddr?.trim().orEmpty()
+        if (addr.isNotBlank()) {
+            savedStateHandle?.remove<String>("updated_home_address")
+            viewModel.applyHomeAddress(context, addr)
         }
     }
 
@@ -385,6 +399,16 @@ fun MovieSearchScreen(
                                 .clickable { viewModel.selectProvince("") }
                                 .padding(start = 8.dp)
                         )
+                    } else if (uiState.isMissingHomeAddress && navController != null) {
+                        Text(
+                            text = "Thêm địa chỉ",
+                            fontSize = 11.sp,
+                            color = CineRedPrimary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clickable { navController.navigate(Screen.HomeLocationSetup.route) }
+                                .padding(start = 8.dp)
+                        )
                     }
                 }
             }
@@ -574,6 +598,16 @@ fun MovieSearchScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+
+    if (uiState.showMissingHomeAddressDialog) {
+        MissingHomeLocationDialog(
+            onDismiss = { viewModel.dismissMissingHomeAddressDialog() },
+            onAddHomeAddress = {
+                viewModel.dismissMissingHomeAddressDialog()
+                navController?.navigate(Screen.HomeLocationSetup.route)
+            }
+        )
     }
 }
 

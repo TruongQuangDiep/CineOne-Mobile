@@ -51,6 +51,8 @@ data class CinemaListUiState(
     val homeLon: Double? = null,
     val homeAddress: String = "",
     val locationStatusMessage: String? = null,
+    val isMissingHomeAddress: Boolean = false,
+    val showMissingHomeAddressDialog: Boolean = false,
     val filteredCinemas: List<CinemaWithDistance> = emptyList(),
     val errorMessage: String? = null
 )
@@ -176,7 +178,9 @@ class CinemaViewModel(
         _listUiState.value = _listUiState.value.copy(
             locationMode = LocationFilterMode.NONE,
             selectedCity = "",
-            locationStatusMessage = null
+            locationStatusMessage = null,
+            isMissingHomeAddress = false,
+            showMissingHomeAddressDialog = false
         )
         recomputeCinemaList()
     }
@@ -190,7 +194,9 @@ class CinemaViewModel(
         _listUiState.value = _listUiState.value.copy(
             locationMode = LocationFilterMode.PROVINCE,
             selectedCity = clean,
-            locationStatusMessage = "Tỉnh thành: $clean"
+            locationStatusMessage = "Tỉnh thành: $clean",
+            isMissingHomeAddress = false,
+            showMissingHomeAddressDialog = false
         )
         recomputeCinemaList()
     }
@@ -212,12 +218,16 @@ class CinemaViewModel(
                     selectedCity = "",
                     currentLat = lat,
                     currentLon = lon,
-                    locationStatusMessage = "Đang sắp xếp theo Vị trí gần tôi"
+                    locationStatusMessage = "Đang sắp xếp theo Vị trí gần tôi",
+                    isMissingHomeAddress = false,
+                    showMissingHomeAddressDialog = false
                 )
             } else {
                 _listUiState.value = _listUiState.value.copy(
                     locationMode = LocationFilterMode.NONE,
-                    locationStatusMessage = "Không thể xác định tọa độ GPS hiện tại"
+                    locationStatusMessage = "Không thể xác định tọa độ GPS hiện tại",
+                    isMissingHomeAddress = false,
+                    showMissingHomeAddressDialog = false
                 )
             }
             recomputeCinemaList()
@@ -227,8 +237,41 @@ class CinemaViewModel(
     fun onLocationPermissionDenied() {
         _listUiState.value = _listUiState.value.copy(
             locationMode = LocationFilterMode.NONE,
-            locationStatusMessage = "Vui lòng cấp quyền GPS để lọc rạp gần bạn"
+            locationStatusMessage = "Vui lòng cấp quyền GPS để lọc rạp gần bạn",
+            isMissingHomeAddress = false,
+            showMissingHomeAddressDialog = false
         )
+    }
+
+    fun dismissMissingHomeAddressDialog() {
+        _listUiState.value = _listUiState.value.copy(
+            showMissingHomeAddressDialog = false
+        )
+    }
+
+    fun applyHomeAddress(context: Context, address: String) {
+        val cleanAddr = address.trim()
+        if (cleanAddr.isBlank()) return
+        viewModelScope.launch {
+            val coords = withContext(Dispatchers.IO) {
+                LocationUtils.resolveAddressCoordinates(
+                    context = context,
+                    address = cleanAddr,
+                    cinemas = _listUiState.value.allCinemas
+                )
+            }
+            _listUiState.value = _listUiState.value.copy(
+                locationMode = LocationFilterMode.HOME_LOCATION,
+                selectedCity = "",
+                homeAddress = cleanAddr,
+                homeLat = coords?.first,
+                homeLon = coords?.second,
+                locationStatusMessage = "Vị trí nhà: $cleanAddr",
+                isMissingHomeAddress = false,
+                showMissingHomeAddressDialog = false
+            )
+            recomputeCinemaList()
+        }
     }
 
     fun activateHomeLocation(context: Context) {
@@ -240,7 +283,9 @@ class CinemaViewModel(
         if (repo == null || !isLoggedIn) {
             _listUiState.value = _listUiState.value.copy(
                 locationMode = LocationFilterMode.NONE,
-                locationStatusMessage = "Vui lòng đăng nhập để sử dụng Vị trí gần nhà"
+                locationStatusMessage = "Vui lòng đăng nhập để sử dụng Vị trí gần nhà",
+                isMissingHomeAddress = false,
+                showMissingHomeAddressDialog = false
             )
             return
         }
@@ -253,7 +298,9 @@ class CinemaViewModel(
                         if (addr.isBlank()) {
                             _listUiState.value = _listUiState.value.copy(
                                 locationMode = LocationFilterMode.NONE,
-                                locationStatusMessage = "Chưa có địa chỉ nhà trong hồ sơ cá nhân"
+                                locationStatusMessage = "Chưa có địa chỉ nhà trong hồ sơ cá nhân",
+                                isMissingHomeAddress = true,
+                                showMissingHomeAddressDialog = true
                             )
                         } else {
                             val coords = withContext(Dispatchers.IO) {
@@ -269,7 +316,9 @@ class CinemaViewModel(
                                 homeAddress = addr,
                                 homeLat = coords?.first,
                                 homeLon = coords?.second,
-                                locationStatusMessage = "Vị trí nhà: $addr"
+                                locationStatusMessage = "Vị trí nhà: $addr",
+                                isMissingHomeAddress = false,
+                                showMissingHomeAddressDialog = false
                             )
                         }
                         recomputeCinemaList()
@@ -277,7 +326,9 @@ class CinemaViewModel(
                     is Resource.Error -> {
                         _listUiState.value = _listUiState.value.copy(
                             locationMode = LocationFilterMode.NONE,
-                            locationStatusMessage = res.message ?: "Không tải được địa chỉ nhà"
+                            locationStatusMessage = res.message ?: "Không tải được địa chỉ nhà",
+                            isMissingHomeAddress = false,
+                            showMissingHomeAddressDialog = false
                         )
                     }
                     is Resource.Loading -> Unit

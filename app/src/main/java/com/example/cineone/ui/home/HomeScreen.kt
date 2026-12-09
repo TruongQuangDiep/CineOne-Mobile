@@ -1173,8 +1173,6 @@ private fun QuickProfileTab(
         }
     }
     val userTier = cachedUser?.membershipTier?.takeIf { it.isNotBlank() } ?: "NORMAL"
-    val avatarUriStr = remember(authUiState.user) { sessionManager.fetchUserAvatarUri() }
-    val avatarBitmap = rememberAvatarBitmap(context, avatarUriStr)
 
     Column(
         modifier = modifier
@@ -1210,24 +1208,12 @@ private fun QuickProfileTab(
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (avatarBitmap != null) {
-                    Image(
-                        bitmap = avatarBitmap,
-                        contentDescription = "Ảnh đại diện",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .border(1.5.dp, CineRedPrimary, CircleShape)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.AccountCircle,
-                        contentDescription = null,
-                        tint = CineRedPrimary,
-                        modifier = Modifier.size(54.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Default.AccountCircle,
+                    contentDescription = null,
+                    tint = CineRedPrimary,
+                    modifier = Modifier.size(54.dp)
+                )
 
                 Spacer(modifier = Modifier.width(12.dp))
 
@@ -1471,26 +1457,6 @@ private fun PlaceholderBottomTab(
     }
 }
 
-@Composable
-private fun rememberAvatarBitmap(context: Context, uriString: String?): ImageBitmap? {
-    var bitmap by remember(uriString) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(uriString) {
-        if (uriString.isNullOrBlank()) {
-            bitmap = null
-            return@LaunchedEffect
-        }
-        bitmap = withContext(Dispatchers.IO) {
-            runCatching {
-                val uri = Uri.parse(uriString)
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                }
-            }.getOrNull()
-        }
-    }
-    return bitmap
-}
-
 // ============================================================================
 // SCRUM-105 (CINE-30.1): MÀN HÌNH THÔNG TIN CÁ NHÂN & THIẾT LẬP VỊ TRÍ NHÀ
 // ============================================================================
@@ -1515,6 +1481,18 @@ fun ProfileDetailScreen(
     var isEmailVerified by remember { mutableStateOf(cachedUser?.isEmailVerified ?: cachedUser?.isVerified ?: true) }
     var isPhoneVerified by remember { mutableStateOf(cachedUser?.isPhoneVerified ?: false) }
 
+    var initialFullName by remember { mutableStateOf(cachedUser?.fullName.orEmpty()) }
+    var initialPhone by remember { mutableStateOf(cachedUser?.phone.orEmpty()) }
+    var initialDateOfBirth by remember { mutableStateOf(cachedUser?.dateOfBirth.orEmpty()) }
+    var initialAddress by remember { mutableStateOf(cachedUser?.address.orEmpty()) }
+    var initialPhoneVerified by remember { mutableStateOf(cachedUser?.isPhoneVerified ?: false) }
+
+    val hasChanges = fullName.trim() != initialFullName.trim() ||
+        phone.trim() != initialPhone.trim() ||
+        dateOfBirth.trim() != initialDateOfBirth.trim() ||
+        address.trim() != initialAddress.trim() ||
+        isPhoneVerified != initialPhoneVerified
+
     var isEditingName by remember { mutableStateOf(false) }
     var isEditingPhone by remember { mutableStateOf(false) }
     var isEditingDob by remember { mutableStateOf(false) }
@@ -1526,24 +1504,6 @@ fun ProfileDetailScreen(
     var isVerifyingPhone by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val authRepo = remember { com.example.cineone.CineOneApp.instance.repositoryModule.authRepository }
-    var avatarUriStr by remember { mutableStateOf(sessionManager.fetchUserAvatarUri()) }
-    val avatarBitmap = rememberAvatarBitmap(context, avatarUriStr)
-
-    val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            val str = uri.toString()
-            sessionManager.saveUserAvatarUri(str)
-            avatarUriStr = str
-        }
-    }
 
     LaunchedEffect(Unit) {
         if (sessionManager.isLoggedIn()) {
@@ -1560,21 +1520,32 @@ fun ProfileDetailScreen(
 
     LaunchedEffect(uiState.user) {
         val user = uiState.user ?: return@LaunchedEffect
-        if (user.fullName.isNotBlank()) fullName = user.fullName
+        if (user.fullName.isNotBlank()) {
+            fullName = user.fullName
+            initialFullName = user.fullName
+        }
         if (user.email.isNotBlank()) email = user.email
-        if (!user.phone.isNullOrBlank()) phone = user.phone
-        if (!user.dateOfBirth.isNullOrBlank()) dateOfBirth = user.dateOfBirth
+        val syncedPhone = user.phone.orEmpty()
+        phone = syncedPhone
+        initialPhone = syncedPhone
+        if (!user.dateOfBirth.isNullOrBlank()) {
+            dateOfBirth = user.dateOfBirth
+            initialDateOfBirth = user.dateOfBirth
+        }
         if (!user.address.isNullOrBlank() && updatedHomeAddr.isNullOrBlank()) {
             address = user.address
+            initialAddress = user.address
         }
         if (user.membershipTier.isNotBlank()) membershipTier = user.membershipTier
         isEmailVerified = user.isEmailVerified || user.isVerified
         isPhoneVerified = user.isPhoneVerified
+        initialPhoneVerified = user.isPhoneVerified
     }
 
     LaunchedEffect(updatedHomeAddr) {
         if (!updatedHomeAddr.isNullOrBlank()) {
             address = updatedHomeAddr!!
+            initialAddress = updatedHomeAddr!!
             savedStateHandle?.remove<String>("updated_home_address")
         }
     }
@@ -1585,6 +1556,11 @@ fun ProfileDetailScreen(
             isEditingName = false
             isEditingPhone = false
             isEditingDob = false
+            initialFullName = fullName.trim()
+            initialPhone = phone.trim()
+            initialDateOfBirth = dateOfBirth.trim()
+            initialAddress = address.trim()
+            initialPhoneVerified = if (phone.trim().isBlank()) false else isPhoneVerified
             authViewModel.resetUpdateState()
         }
     }
@@ -1653,50 +1629,13 @@ fun ProfileDetailScreen(
         ) {
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Avatar (64dp theo đúng thiết kế CineOne_giaodien.pdf)
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .clickable { imagePickerLauncher.launch("image/*") },
-                contentAlignment = Alignment.Center
-            ) {
-                if (avatarBitmap != null) {
-                    Image(
-                        bitmap = avatarBitmap,
-                        contentDescription = "Ảnh đại diện",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .border(2.dp, CineRedPrimary, CircleShape)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.AccountCircle,
-                        contentDescription = "Ảnh đại diện",
-                        tint = CineTextWhite,
-                        modifier = Modifier.size(72.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Nút "Thêm ảnh đại diện" (/I205)
-            OutlinedButton(
-                onClick = { imagePickerLauncher.launch("image/*") },
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, CineBorder),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                modifier = Modifier.height(32.dp)
-            ) {
-                Text(
-                    text = "Thêm ảnh đại diện",
-                    fontSize = 12.sp,
-                    color = CineTextWhite
-                )
-            }
+            // Avatar mặc định
+            Icon(
+                imageVector = Icons.Default.AccountCircle,
+                contentDescription = "Ảnh đại diện",
+                tint = CineTextWhite,
+                modifier = Modifier.size(72.dp)
+            )
 
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -1712,18 +1651,19 @@ fun ProfileDetailScreen(
                     color = CineTextWhite
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(CineSuccess.copy(alpha = 0.2f))
-                        .border(1.dp, CineSuccess, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = null,
+                        tint = Color(0xFFFFD700),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = membershipTier,
-                        fontSize = 11.sp,
+                        text = membershipTier.ifBlank { "NORMAL" },
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = CineSuccess
+                        color = Color(0xFFFFD700)
                     )
                 }
             }
@@ -1812,16 +1752,17 @@ fun ProfileDetailScreen(
                                 if (isEditingPhone) {
                                     OutlinedTextField(
                                         value = phone,
-                                        onValueChange = {
-                                            phone = it
-                                            isPhoneVerified = false
+                                        onValueChange = { input ->
+                                            val digitsOnly = input.filter { it.isDigit() }.take(11)
+                                            phone = digitsOnly
+                                            isPhoneVerified = if (digitsOnly == initialPhone.trim()) initialPhoneVerified else false
                                         },
                                         placeholder = {
                                             Text("Nhập số điện thoại", fontSize = 13.sp, color = CineTextMuted)
                                         },
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.Phone,
+                                            keyboardType = KeyboardType.Number,
                                             imeAction = ImeAction.Done
                                         ),
                                         colors = OutlinedTextFieldDefaults.colors(
@@ -2002,17 +1943,27 @@ fun ProfileDetailScreen(
                         Toast.makeText(context, "Vui lòng nhập họ và tên", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
+                    val cleanPhone = phone.trim()
+                    if (cleanPhone.isNotEmpty() && (!cleanPhone.all { it.isDigit() } || cleanPhone.length !in 9..11)) {
+                        Toast.makeText(context, "Số điện thoại không hợp lệ (chỉ gồm 9-11 chữ số)", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
                     authViewModel.updateProfile(
                         fullName = cleanName,
-                        phone = phone.trim().ifBlank { null },
+                        phone = cleanPhone,
                         address = address.trim().ifBlank { null },
                         dateOfBirth = dateOfBirth.trim().ifBlank { null },
-                        phoneVerified = isPhoneVerified
+                        phoneVerified = if (cleanPhone.isBlank()) false else isPhoneVerified
                     )
                 },
-                enabled = !uiState.isLoading,
+                enabled = hasChanges && !uiState.isLoading,
                 shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = CineRedPrimary),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CineRedPrimary,
+                    disabledContainerColor = CineBorderMuted,
+                    contentColor = CineTextWhite,
+                    disabledContentColor = CineTextMuted
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -2028,7 +1979,7 @@ fun ProfileDetailScreen(
                         text = "LƯU",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = CineTextWhite
+                        color = if (hasChanges) CineTextWhite else CineTextMuted
                     )
                 }
             }
@@ -2064,9 +2015,16 @@ fun ProfileDetailScreen(
                     if (!isOtpSent) {
                         OutlinedTextField(
                             value = verifyPhoneNumber,
-                            onValueChange = { verifyPhoneNumber = it; phoneError = null },
+                            onValueChange = {
+                                verifyPhoneNumber = it.filter { ch -> ch.isDigit() }.take(11)
+                                phoneError = null
+                            },
                             placeholder = { Text("Nhập số điện thoại (VD: 0912345678)", color = CineTextMuted, fontSize = 13.sp) },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(8.dp),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -2081,9 +2039,16 @@ fun ProfileDetailScreen(
                     } else {
                         OutlinedTextField(
                             value = verifyOtpCode,
-                            onValueChange = { if (it.length <= 6) verifyOtpCode = it; phoneError = null },
+                            onValueChange = {
+                                verifyOtpCode = it.filter { ch -> ch.isDigit() }.take(6)
+                                phoneError = null
+                            },
                             placeholder = { Text("Nhập 6 số OTP...", color = CineTextMuted, fontSize = 14.sp) },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(8.dp),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -2106,7 +2071,7 @@ fun ProfileDetailScreen(
                 Button(
                     onClick = {
                         if (!isOtpSent) {
-                            if (verifyPhoneNumber.trim().length < 9) {
+                            if (verifyPhoneNumber.length !in 9..11 || !verifyPhoneNumber.all { it.isDigit() }) {
                                 phoneError = "Số điện thoại không hợp lệ"
                                 return@Button
                             }
@@ -2428,6 +2393,7 @@ fun HomeLocationSetupScreen(
     }
     var isGeocodingAddress by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
     var showFullScreenMapPicker by remember { mutableStateOf(false) }
 
     // Mức thu phóng bản đồ thông minh dựa trên cấp độ địa chỉ đã nhập
@@ -2815,6 +2781,7 @@ fun HomeLocationSetupScreen(
                     // 5. Nút Lưu (theo đúng wireframe CineOne_giaodien.pdf)
                     Button(
                         onClick = {
+                            if (isSaving) return@Button
                             if (assembledAddress.isBlank()) {
                                 Toast.makeText(context, "Vui lòng chọn hoặc nhập địa chỉ nhà", Toast.LENGTH_SHORT).show()
                                 return@Button
@@ -2834,29 +2801,52 @@ fun HomeLocationSetupScreen(
                             if (currentUser != null) {
                                 sessionManager.saveUserProfile(currentUser.copy(address = assembledAddress))
                             }
-                            if (sessionManager.isLoggedIn() && currentUser != null) {
-                                authViewModel.updateProfile(
-                                    fullName = currentUser.fullName.ifBlank { "Người dùng CineOne" },
-                                    phone = currentUser.phone,
-                                    address = assembledAddress,
-                                    dateOfBirth = currentUser.dateOfBirth
-                                )
+                            if (sessionManager.isLoggedIn()) {
+                                isSaving = true
+                                scope.launch {
+                                    try {
+                                        CineOneApp.instance.repositoryModule.authRepository.updateProfile(
+                                            fullName = currentUser?.fullName.orEmpty().ifBlank { "Người dùng CineOne" },
+                                            phone = currentUser?.phone,
+                                            address = assembledAddress,
+                                            dateOfBirth = currentUser?.dateOfBirth
+                                        ).collect { res ->
+                                            if (res !is Resource.Loading) {
+                                                // Đợi request hoàn tất trước khi popBackStack
+                                            }
+                                        }
+                                    } finally {
+                                        isSaving = false
+                                    }
+                                    Toast.makeText(context, "Đã lưu địa chỉ và vị trí ghim trên bản đồ", Toast.LENGTH_SHORT).show()
+                                    navController.popBackStack()
+                                }
+                            } else {
+                                Toast.makeText(context, "Đã lưu địa chỉ và vị trí ghim trên bản đồ", Toast.LENGTH_SHORT).show()
+                                navController.popBackStack()
                             }
-                            Toast.makeText(context, "Đã lưu địa chỉ và vị trí ghim trên bản đồ", Toast.LENGTH_SHORT).show()
-                            navController.popBackStack()
                         },
+                        enabled = !isSaving,
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = CineRedPrimary),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(44.dp)
                     ) {
-                        Text(
-                            text = "Lưu",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = CineTextWhite
-                        )
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                color = CineTextWhite,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Text(
+                                text = "Lưu",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CineTextWhite
+                            )
+                        }
                     }
                 }
             }

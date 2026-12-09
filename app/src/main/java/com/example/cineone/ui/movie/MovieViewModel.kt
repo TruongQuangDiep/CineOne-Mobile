@@ -95,6 +95,8 @@ data class MovieSearchUiState(
     val homeLon: Double? = null,
     val homeAddress: String = "",
     val locationStatusMessage: String? = null,
+    val isMissingHomeAddress: Boolean = false,
+    val showMissingHomeAddressDialog: Boolean = false,
     val allCinemas: List<Cinema> = emptyList(),
     val filteredCinemas: List<CinemaWithDistance> = emptyList(),
     val visibleCinemaCount: Int = 5,
@@ -511,6 +513,8 @@ class MovieViewModel(
                 locationMode = LocationFilterMode.NONE,
                 selectedCity = "",
                 locationStatusMessage = null,
+                isMissingHomeAddress = false,
+                showMissingHomeAddressDialog = false,
                 visibleCinemaCount = 5,
                 visibleDateMovieCount = 5
             )
@@ -519,6 +523,8 @@ class MovieViewModel(
                 locationMode = LocationFilterMode.PROVINCE,
                 selectedCity = cleanCity,
                 locationStatusMessage = "Đang lọc theo tỉnh thành: $cleanCity",
+                isMissingHomeAddress = false,
+                showMissingHomeAddressDialog = false,
                 visibleCinemaCount = 5,
                 visibleDateMovieCount = 5
             )
@@ -531,6 +537,8 @@ class MovieViewModel(
             _searchUiState.value = _searchUiState.value.copy(
                 locationMode = LocationFilterMode.NONE,
                 locationStatusMessage = null,
+                isMissingHomeAddress = false,
+                showMissingHomeAddressDialog = false,
                 visibleCinemaCount = 5,
                 visibleDateMovieCount = 5
             )
@@ -549,6 +557,8 @@ class MovieViewModel(
                     currentLat = coords.first,
                     currentLon = coords.second,
                     locationStatusMessage = "Đang sắp xếp rạp gần vị trí hiện tại (GPS)",
+                    isMissingHomeAddress = false,
+                    showMissingHomeAddressDialog = false,
                     visibleCinemaCount = 5,
                     visibleDateMovieCount = 5
                 )
@@ -563,13 +573,17 @@ class MovieViewModel(
                         currentLat = fallbackCinema.latitude,
                         currentLon = fallbackCinema.longitude,
                         locationStatusMessage = "Đang sắp xếp khoảng cách theo vị trí thiết bị",
+                        isMissingHomeAddress = false,
+                        showMissingHomeAddressDialog = false,
                         visibleCinemaCount = 5,
                         visibleDateMovieCount = 5
                     )
                 } else {
                     _searchUiState.value = _searchUiState.value.copy(
                         locationMode = LocationFilterMode.NONE,
-                        locationStatusMessage = "Không thể xác định tọa độ GPS hiện tại của thiết bị"
+                        locationStatusMessage = "Không thể xác định tọa độ GPS hiện tại của thiết bị",
+                        isMissingHomeAddress = false,
+                        showMissingHomeAddressDialog = false
                     )
                 }
             }
@@ -580,8 +594,43 @@ class MovieViewModel(
     fun onLocationPermissionDenied() {
         _searchUiState.value = _searchUiState.value.copy(
             locationMode = LocationFilterMode.NONE,
-            locationStatusMessage = "Vui lòng cấp quyền truy cập vị trí (GPS) để tìm rạp gần bạn"
+            locationStatusMessage = "Vui lòng cấp quyền truy cập vị trí (GPS) để tìm rạp gần bạn",
+            isMissingHomeAddress = false,
+            showMissingHomeAddressDialog = false
         )
+    }
+
+    fun dismissMissingHomeAddressDialog() {
+        _searchUiState.value = _searchUiState.value.copy(
+            showMissingHomeAddressDialog = false
+        )
+    }
+
+    fun applyHomeAddress(context: Context, address: String) {
+        val cleanAddr = address.trim()
+        if (cleanAddr.isBlank()) return
+        viewModelScope.launch {
+            val coords = withContext(Dispatchers.IO) {
+                LocationUtils.resolveAddressCoordinates(
+                    context = context,
+                    address = cleanAddr,
+                    cinemas = _searchUiState.value.allCinemas
+                )
+            }
+            _searchUiState.value = _searchUiState.value.copy(
+                locationMode = LocationFilterMode.HOME_LOCATION,
+                selectedCity = "",
+                homeAddress = cleanAddr,
+                homeLat = coords?.first,
+                homeLon = coords?.second,
+                locationStatusMessage = "Vị trí nhà: $cleanAddr",
+                isMissingHomeAddress = false,
+                showMissingHomeAddressDialog = false,
+                visibleCinemaCount = 5,
+                visibleDateMovieCount = 5
+            )
+            recomputeSearchResults()
+        }
     }
 
     fun activateHomeLocation(context: Context) {
@@ -589,6 +638,8 @@ class MovieViewModel(
             _searchUiState.value = _searchUiState.value.copy(
                 locationMode = LocationFilterMode.NONE,
                 locationStatusMessage = null,
+                isMissingHomeAddress = false,
+                showMissingHomeAddressDialog = false,
                 visibleCinemaCount = 5,
                 visibleDateMovieCount = 5
             )
@@ -604,7 +655,9 @@ class MovieViewModel(
         if (repo == null || !isLoggedIn) {
             _searchUiState.value = _searchUiState.value.copy(
                 locationMode = LocationFilterMode.NONE,
-                locationStatusMessage = "Vui lòng đăng nhập tài khoản để sử dụng Vị trí nhà tôi"
+                locationStatusMessage = "Vui lòng đăng nhập tài khoản để sử dụng Vị trí nhà tôi",
+                isMissingHomeAddress = false,
+                showMissingHomeAddressDialog = false
             )
             return
         }
@@ -614,7 +667,9 @@ class MovieViewModel(
                 when (res) {
                     is Resource.Loading -> {
                         _searchUiState.value = _searchUiState.value.copy(
-                            locationStatusMessage = "Đang lấy địa chỉ nhà từ hồ sơ cá nhân..."
+                            locationStatusMessage = "Đang lấy địa chỉ nhà từ hồ sơ cá nhân...",
+                            isMissingHomeAddress = false,
+                            showMissingHomeAddressDialog = false
                         )
                     }
                     is Resource.Success -> {
@@ -622,7 +677,9 @@ class MovieViewModel(
                         if (homeAddr.isBlank()) {
                             _searchUiState.value = _searchUiState.value.copy(
                                 locationMode = LocationFilterMode.NONE,
-                                locationStatusMessage = "Bạn chưa cập nhật địa chỉ nhà trong hồ sơ cá nhân"
+                                locationStatusMessage = "Bạn chưa cập nhật địa chỉ nhà trong hồ sơ cá nhân",
+                                isMissingHomeAddress = true,
+                                showMissingHomeAddressDialog = true
                             )
                         } else {
                             val coords = withContext(Dispatchers.IO) {
@@ -639,6 +696,8 @@ class MovieViewModel(
                                 homeLat = coords?.first,
                                 homeLon = coords?.second,
                                 locationStatusMessage = "Vị trí nhà: $homeAddr",
+                                isMissingHomeAddress = false,
+                                showMissingHomeAddressDialog = false,
                                 visibleCinemaCount = 5,
                                 visibleDateMovieCount = 5
                             )
@@ -648,7 +707,9 @@ class MovieViewModel(
                     is Resource.Error -> {
                         _searchUiState.value = _searchUiState.value.copy(
                             locationMode = LocationFilterMode.NONE,
-                            locationStatusMessage = res.message ?: "Không thể tải địa chỉ nhà từ hồ sơ"
+                            locationStatusMessage = res.message ?: "Không thể tải địa chỉ nhà từ hồ sơ",
+                            isMissingHomeAddress = false,
+                            showMissingHomeAddressDialog = false
                         )
                     }
                 }
