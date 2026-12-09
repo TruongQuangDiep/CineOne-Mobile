@@ -197,7 +197,10 @@ fun PaymentResultScreen(
                 onClick = {
                     Toast.makeText(context, "Đã lưu ảnh vé vào thư viện ảnh của máy!", Toast.LENGTH_LONG).show()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = CineRedPrimary),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CineRedPrimary,
+                    contentColor = CineOnPrimary
+                ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -205,7 +208,7 @@ fun PaymentResultScreen(
             ) {
                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("LƯU ẢNH VÉ", color = CineTextWhite, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("LƯU ẢNH VÉ", color = CineOnPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -294,7 +297,7 @@ fun CinemaBarcode(code: String) {
                     modifier = Modifier
                         .fillMaxHeight()
                         .width((weight * 2).dp)
-                        .background(if (index % 2 == 0) Color.White else Color.Transparent)
+                        .background(if (index % 2 == 0) CineTextWhite else Color.Transparent)
                 )
                 Spacer(Modifier.width(2.dp))
             }

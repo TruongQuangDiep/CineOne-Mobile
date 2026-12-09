@@ -23,6 +23,13 @@ data class MovieDto(
 )
 
 @Serializable
+data class CastMemberDto(
+    val name: String = "",
+    val avatarUrl: String? = null,
+    val character: String? = null
+)
+
+@Serializable
 data class MovieDetailDto(
     val movieId: Long = 0L,
     val title: String = "",
@@ -38,6 +45,7 @@ data class MovieDetailDto(
     val country: String? = null,
     val director: String? = null,
     val castInfo: String? = null,
+    val castMembers: List<CastMemberDto> = emptyList(),
     val description: String? = null,
     val status: String = "COMING_SOON",
 )

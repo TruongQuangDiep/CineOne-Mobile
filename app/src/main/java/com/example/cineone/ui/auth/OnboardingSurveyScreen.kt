@@ -104,12 +104,20 @@ fun OnboardingSurveyScreen(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            val isDark = CineTheme.colors.isDark
             // 1. Icon Avatar đỏ chính giữa
             Box(
                 modifier = Modifier
                     .size(68.dp)
-                    .background(Color(0xFF261014), shape = CircleShape)
-                    .border(1.dp, Color(0xFF6B1D24), CircleShape),
+                    .background(
+                        if (isDark) Color(0xFF261014) else CineRedPrimary.copy(alpha = 0.10f),
+                        shape = CircleShape
+                    )
+                    .border(
+                        1.dp,
+                        if (isDark) Color(0xFF6B1D24) else CineRedPrimary.copy(alpha = 0.35f),
+                        CircleShape
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -229,18 +237,21 @@ fun OnboardingSurveyScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Khung vẽ giả lập bản đồ đêm và ghim đỏ
+            // Khung vẽ giả lập bản đồ và ghim đỏ
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(115.dp)
-                    .background(Color(0xFF161922), RoundedCornerShape(12.dp))
+                    .background(
+                        if (isDark) Color(0xFF161922) else Color(0xFFE8EEF5),
+                        RoundedCornerShape(12.dp)
+                    )
                     .border(1.dp, CineBorder, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 // Vẽ các đường giao thông cách điệu
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val roadColor = Color(0xFF2C3242)
+                    val roadColor = if (isDark) Color(0xFF2C3242) else Color(0xFFCBD5E1)
                     drawLine(roadColor, Offset(0f, size.height * 0.35f), Offset(size.width, size.height * 0.45f), strokeWidth = 14f)
                     drawLine(roadColor, Offset(0f, size.height * 0.7f), Offset(size.width, size.height * 0.6f), strokeWidth = 12f)
                     drawLine(roadColor, Offset(size.width * 0.28f, 0f), Offset(size.width * 0.22f, size.height), strokeWidth = 10f)

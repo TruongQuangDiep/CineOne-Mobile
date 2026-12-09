@@ -235,7 +235,7 @@ fun ShowtimeScreen(
                             text = slot.label,
                             fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (selected) CineTextWhite else CineTextGray
+                            color = if (selected) CineOnPrimary else CineTextGray
                         )
                     }
                 }
@@ -311,7 +311,7 @@ fun ShowtimeScreen(
                                 text = brand,
                                 fontSize = 11.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (selected) CineTextWhite else CineTextGray,
+                                color = if (selected) CineOnPrimary else CineTextGray,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -527,7 +527,7 @@ fun ShowtimeScreen(
                                 onClick = { viewModel.loadShowtimes(movieId) },
                                 colors = ButtonDefaults.buttonColors(containerColor = CineRedPrimary)
                             ) {
-                                Text("Thử lại", color = CineTextWhite)
+                                Text("Thử lại", color = CineOnPrimary)
                             }
                         }
                     }
@@ -615,7 +615,7 @@ fun DateSelector(
         items(dates) { item ->
             val backgroundColor = if (item.isSelected) CineRedPrimary else CineInputBackground
             val borderColor = if (item.isSelected) CineRedPrimary else CineBorder
-            val textColor = if (item.isSelected) CineTextWhite else CineTextGray
+            val textColor = if (item.isSelected) CineOnPrimary else CineTextGray
 
             Column(
                 modifier = Modifier
@@ -639,7 +639,7 @@ fun DateSelector(
                     text = item.dayOfMonth,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = CineTextWhite
+                    color = if (item.isSelected) CineOnPrimary else CineTextWhite
                 )
             }
         }

@@ -188,7 +188,7 @@ fun ForgotPasswordScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         enabled = !uiState.isLoading
                     ) {
-                        Text(text = if (isCodeSent) "Gửi lại" else "Lấy mã OTP", fontSize = 13.sp, color = CineTextWhite)
+                        Text(text = if (isCodeSent) "Gửi lại" else "Lấy mã OTP", fontSize = 13.sp, color = CineOnPrimary)
                     }
                 }
             }
@@ -224,9 +224,9 @@ fun ForgotPasswordScreen(
                 enabled = !uiState.isLoading
             ) {
                 if (uiState.isLoading) {
-                    CircularProgressIndicator(color = CineTextWhite, modifier = Modifier.size(24.dp))
+                    CircularProgressIndicator(color = CineOnPrimary, modifier = Modifier.size(24.dp))
                 } else {
-                    Text("Xác nhận", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = CineTextWhite)
+                    Text("Xác nhận", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = CineOnPrimary)
                 }
             }
 

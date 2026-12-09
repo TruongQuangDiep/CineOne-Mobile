@@ -170,7 +170,7 @@ fun CinemaDetailScreen(
                             text = dateItem.dayOfWeek,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
-                            color = if (selected) CineTextWhite else CineTextGray,
+                            color = if (selected) CineOnPrimary else CineTextGray,
                             maxLines = 1
                         )
                         Spacer(modifier = Modifier.height(2.dp))
@@ -178,7 +178,7 @@ fun CinemaDetailScreen(
                             text = dateItem.dayOfMonth,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = CineTextWhite
+                            color = if (selected) CineOnPrimary else CineTextWhite
                         )
                     }
                 }
@@ -218,7 +218,7 @@ fun CinemaDetailScreen(
                             text = slot.label,
                             fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (selected) CineTextWhite else CineTextGray
+                            color = if (selected) CineOnPrimary else CineTextGray
                         )
                     }
                 }

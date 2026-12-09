@@ -1,20 +1,25 @@
 package com.example.cineone.ui.assistant
 
 import android.content.Context
+import androidx.annotation.DrawableRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.cineone.CineOneApp
+import com.example.cineone.R
 import com.example.cineone.core.common.Resource
 import com.example.cineone.core.util.LocationUtils
 import com.example.cineone.data.repository.CinemaRepositoryImpl
+import com.example.cineone.data.repository.MovieRepositoryImpl
 import com.example.cineone.domain.model.AiExtractedCriteria
 import com.example.cineone.domain.model.AiMessage
 import com.example.cineone.domain.model.AiSender
+import com.example.cineone.domain.model.Movie
 import com.example.cineone.domain.repository.AuthRepository
 import com.example.cineone.domain.usecase.AskAssistantUseCase
+import com.example.cineone.domain.usecase.GetMoviesUseCase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +34,9 @@ data class DiscoveryBannerSlide(
     val index: Int,
     val total: Int,
     val badgeText: String,
+    val tagText: String,
+    val headline: String,
+    @param:DrawableRes val bannerResId: Int,
     val promptDisplay: String,
     val promptToSend: String
 )
@@ -46,6 +54,7 @@ data class AssistantUiState(
     val messages: List<AiMessage> = emptyList(),
     val activeCriteria: AiExtractedCriteria? = null,
     val discoverySlides: List<DiscoveryBannerSlide> = defaultDiscoverySlides(),
+    val bannerPosterUrls: List<String> = emptyList(),
     val quickSuggestions: List<QuickSuggestionItem> = defaultQuickSuggestions(),
     val currentLat: Double? = null,
     val currentLon: Double? = null,
@@ -60,6 +69,9 @@ private fun defaultDiscoverySlides(): List<DiscoveryBannerSlide> = listOf(
         index = 1,
         total = 3,
         badgeText = "Khám phá cùng trợ lý CineOne (1/3)",
+        tagText = "Định vị rạp gần bạn",
+        headline = "Tìm suất chiếu gần bạn",
+        bannerResId = R.drawable.banner_ai_nearby,
         promptDisplay = "Tìm suất chiếu\ntối mai gần nhà tôi",
         promptToSend = "Tìm suất chiếu tối mai gần nhà tôi"
     ),
@@ -67,6 +79,9 @@ private fun defaultDiscoverySlides(): List<DiscoveryBannerSlide> = listOf(
         index = 2,
         total = 3,
         badgeText = "Khám phá cùng trợ lý CineOne (2/3)",
+        tagText = "Phim hot đang chiếu",
+        headline = "Gợi ý phim chuẩn gu",
+        bannerResId = R.drawable.banner_ai_movies,
         promptDisplay = "Phim hành động\ncuối tuần gần tôi",
         promptToSend = "Phim hành động cuối tuần gần tôi"
     ),
@@ -74,6 +89,9 @@ private fun defaultDiscoverySlides(): List<DiscoveryBannerSlide> = listOf(
         index = 3,
         total = 3,
         badgeText = "Khám phá cùng trợ lý CineOne (3/3)",
+        tagText = "Hỗ trợ & Thành viên",
+        headline = "Chính sách & Đặc quyền VIP",
+        bannerResId = R.drawable.banner_ai_vip,
         promptDisplay = "Quy định đổi vé\nvà quyền lợi VIP",
         promptToSend = "Quy định đổi/ hủy vé và quyền lợi VIP tại CineOne"
     )
@@ -94,7 +112,8 @@ private fun defaultQuickSuggestions(): List<QuickSuggestionItem> = listOf(
 
 class AssistantViewModel(
     private val askAssistantUseCase: AskAssistantUseCase,
-    private val authRepository: AuthRepository? = null
+    private val authRepository: AuthRepository? = null,
+    private val getMoviesUseCase: GetMoviesUseCase? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AssistantUiState())
@@ -102,6 +121,35 @@ class AssistantViewModel(
 
     init {
         loadUserProfileGreeting()
+        loadBannerPosters()
+    }
+
+    private fun loadBannerPosters() {
+        val cachedUrls = extractPosterUrls(MovieRepositoryImpl.getCachedMoviesSnapshot())
+        if (cachedUrls.isNotEmpty()) {
+            _uiState.value = _uiState.value.copy(bannerPosterUrls = cachedUrls)
+        }
+        if (cachedUrls.size < 3 && getMoviesUseCase != null) {
+            viewModelScope.launch {
+                getMoviesUseCase(q = null, status = null, page = 0, size = 12).collect { res ->
+                    if (res is Resource.Success) {
+                        val freshUrls = extractPosterUrls(res.data)
+                        if (freshUrls.isNotEmpty()) {
+                            _uiState.value = _uiState.value.copy(bannerPosterUrls = freshUrls)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun extractPosterUrls(movies: List<Movie>): List<String> {
+        return movies
+            .sortedBy { if (it.status.equals("NOW_SHOWING", ignoreCase = true)) 0 else 1 }
+            .map { it.posterUrl.trim() }
+            .filter { it.startsWith("http://") || it.startsWith("https://") }
+            .distinct()
+            .take(9)
     }
 
     private fun loadUserProfileGreeting() {
@@ -255,7 +303,8 @@ class AssistantViewModel(
                 val app = CineOneApp.instance
                 AssistantViewModel(
                     askAssistantUseCase = app.useCaseModule.askAssistantUseCase,
-                    authRepository = app.repositoryModule.authRepository
+                    authRepository = app.repositoryModule.authRepository,
+                    getMoviesUseCase = app.useCaseModule.getMoviesUseCase
                 )
             }
         }

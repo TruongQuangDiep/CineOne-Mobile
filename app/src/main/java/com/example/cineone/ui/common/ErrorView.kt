@@ -23,8 +23,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.cineone.ui.theme.CineError
+import com.example.cineone.ui.theme.CineOnPrimary
 import com.example.cineone.ui.theme.CineRedPrimary
-import com.example.cineone.ui.theme.CineTextWhite
 
 @Composable
 fun ErrorView(
@@ -62,7 +62,7 @@ fun ErrorView(
                 ) {
                     Text(
                         text = "Thử lại",
-                        color = CineTextWhite,
+                        color = CineOnPrimary,
                         fontWeight = FontWeight.Bold
                     )
                 }

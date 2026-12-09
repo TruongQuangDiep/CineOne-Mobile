@@ -203,9 +203,9 @@ fun ResetPasswordScreen(
                 enabled = !uiState.isLoading
             ) {
                 if (uiState.isLoading) {
-                    CircularProgressIndicator(color = CineTextWhite, modifier = Modifier.size(24.dp))
+                    CircularProgressIndicator(color = CineOnPrimary, modifier = Modifier.size(24.dp))
                 } else {
-                    Text("Cập nhật mật khẩu", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = CineTextWhite)
+                    Text("Cập nhật mật khẩu", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = CineOnPrimary)
                 }
             }
         }

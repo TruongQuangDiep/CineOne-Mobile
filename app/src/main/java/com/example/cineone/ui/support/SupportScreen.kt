@@ -475,7 +475,7 @@ private fun formatDisplayCategory(category: String): String {
 private fun statusLabelAndColor(status: String): Pair<String, Color> {
     return when (status.trim().uppercase()) {
         "PENDING" -> "Chờ xử lý" to CineWarning
-        "IN_PROGRESS", "PROCESSING" -> "Đang xử lý" to Color(0xFF38BDF8)
+        "IN_PROGRESS", "PROCESSING" -> "Đang xử lý" to CineInfo
         "RESOLVED" -> "Đã giải quyết" to CineSuccess
         "REJECTED", "CLOSED" -> "Từ chối" to CineError
         else -> status to CineTextGray
@@ -602,7 +602,7 @@ private fun SupportRequestItemCard(
 fun SupportStatusBadge(status: String) {
     val (label, color) = when (status.trim().uppercase()) {
         "PENDING" -> "Chờ xử lý" to CineWarning
-        "IN_PROGRESS", "PROCESSING" -> "Đang xử lý" to Color(0xFF38BDF8)
+        "IN_PROGRESS", "PROCESSING" -> "Đang xử lý" to CineInfo
         "RESOLVED" -> "Đã giải quyết" to CineSuccess
         "REJECTED", "CLOSED" -> "Từ chối" to CineError
         else -> status to CineTextGray

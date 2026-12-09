@@ -116,75 +116,76 @@ fun SeatSelectionScreen(
             // THANH TỔNG TIỀN VÀ NÚT TIẾP TỤC DƯỚI CÙNG
             Surface(
                 color = CineSurfaceCard,
-                tonalElevation = 8.dp,
-                border = CardDefaults.outlinedCardBorder().copy(
-                    brush = androidx.compose.ui.graphics.SolidColor(CineBorder)
-                )
+                tonalElevation = 0.dp
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        val selectedSeatNames = uiState.selectedSeatIds.mapNotNull { id ->
-                            uiState.seatsByRow.values.flatten().find { it.seatId == id }?.let { "${it.seatRow}${it.seatNumber}" }
-                        }.sorted().joinToString(", ")
-
-                        Text(
-                            text = if (selectedSeatNames.isBlank()) "Chưa chọn ghế" else "Ghế: $selectedSeatNames",
-                            fontSize = 13.sp,
-                            color = CineTextGray
-                        )
-                        Text(
-                            text = currencyFormatter.format(uiState.totalPrice),
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = CineRedPrimary
-                        )
-                    }
-
-                    Button(
-                        onClick = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = CineBorder, thickness = 1.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
                             val selectedSeatNames = uiState.selectedSeatIds.mapNotNull { id ->
                                 uiState.seatsByRow.values.flatten().find { it.seatId == id }?.let { "${it.seatRow}${it.seatNumber}" }
                             }.sorted().joinToString(", ")
 
-                            // Lưu seatIds vào session tạm để BookingViewModel đọc được
-                            val idsString = uiState.selectedSeatIds.joinToString(",")
-                            context.getSharedPreferences("cineone_session", Context.MODE_PRIVATE)
-                                .edit()
-                                .putString("selected_seat_ids", idsString)
-                                .putString("selected_seat_names", selectedSeatNames)
-                                .apply()
-
-                            navController.navigate(
-                                Screen.FoodSelection.createRoute(
-                                    cinemaId = cinemaId,
-                                    showtimeId = showtimeId,
-                                    movieTitle = movieTitle,
-                                    cinemaName = cinemaName,
-                                    startTime = startTime,
-                                    seatNames = selectedSeatNames,
-                                    seatPrice = uiState.totalPrice.toLong().toString()
-                                )
+                            Text(
+                                text = if (selectedSeatNames.isBlank()) "Chưa chọn ghế" else "Ghế: $selectedSeatNames",
+                                fontSize = 13.sp,
+                                color = CineTextGray
                             )
-                        },
-                        enabled = uiState.selectedSeatIds.isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = CineRedPrimary,
-                            disabledContainerColor = CineBorderMuted
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Text(
-                            text = "Tiếp tục",
-                            color = if (uiState.selectedSeatIds.isNotEmpty()) CineTextWhite else CineTextMuted,
-                            fontWeight = FontWeight.Bold
-                        )
+                            Text(
+                                text = currencyFormatter.format(uiState.totalPrice),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CineRedPrimary
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                val selectedSeatNames = uiState.selectedSeatIds.mapNotNull { id ->
+                                    uiState.seatsByRow.values.flatten().find { it.seatId == id }?.let { "${it.seatRow}${it.seatNumber}" }
+                                }.sorted().joinToString(", ")
+
+                                // Lưu seatIds vào session tạm để BookingViewModel đọc được
+                                val idsString = uiState.selectedSeatIds.joinToString(",")
+                                context.getSharedPreferences("cineone_session", Context.MODE_PRIVATE)
+                                    .edit()
+                                    .putString("selected_seat_ids", idsString)
+                                    .putString("selected_seat_names", selectedSeatNames)
+                                    .apply()
+
+                                navController.navigate(
+                                    Screen.FoodSelection.createRoute(
+                                        cinemaId = cinemaId,
+                                        showtimeId = showtimeId,
+                                        movieTitle = movieTitle,
+                                        cinemaName = cinemaName,
+                                        startTime = startTime,
+                                        seatNames = selectedSeatNames,
+                                        seatPrice = uiState.totalPrice.toLong().toString()
+                                    )
+                                )
+                            },
+                            enabled = uiState.selectedSeatIds.isNotEmpty(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CineRedPrimary,
+                                disabledContainerColor = CineBorderMuted
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Text(
+                                text = "Tiếp tục",
+                                color = if (uiState.selectedSeatIds.isNotEmpty()) CineOnPrimary else CineTextMuted,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
@@ -318,16 +319,6 @@ fun SeatSelectionScreen(
     }
 }
 
-private val SeatNormalBorder = Color(0xFF4B5563)
-private val SeatVipBg = Color(0xFF382E1E)
-private val SeatVipBorder = Color(0xFFF59E0B)
-private val SeatHeldBg = Color(0xFF4C1D95)
-private val SeatHeldBorder = Color(0xFF8B5CF6)
-private val SeatHeldText = Color(0xFFF3E8FF)
-private val SeatBookedBg = Color(0xFF3F434D)
-private val SeatBookedBorder = Color(0xFF525866)
-private val SeatBookedIcon = Color(0xFFD1D5DB)
-
 // Composable vẽ từng ô ghế
 @Composable
 fun SeatItemView(
@@ -337,22 +328,24 @@ fun SeatItemView(
     isBooked: Boolean,
     onClick: () -> Unit
 ) {
+    val colors = CineTheme.colors
     val isVip = seat.seatType.equals("VIP", ignoreCase = true)
 
     val (bg, border, textCol) = when {
-        isBooked -> Triple(SeatBookedBg, SeatBookedBorder, SeatBookedIcon)      // Đã đặt: Xám + dấu X
-        isHeldByOther -> Triple(SeatHeldBg, SeatHeldBorder, SeatHeldText)       // Người khác giữ: Tím
-        isSelected -> Triple(CineRedPrimary, CineRedPrimary, CineTextWhite)     // Tôi đang chọn: Đỏ chuẩn
-        isVip -> Triple(SeatVipBg, SeatVipBorder, SeatVipBorder)                // VIP trống: Vàng/Cam
-        else -> Triple(CineInputBackground, SeatNormalBorder, CineTextWhite)    // Thường trống: Đen viền xám rõ
+        isBooked -> Triple(colors.seatBookedBg, colors.seatBookedBorder, colors.seatBookedIcon)      // Đã đặt: Xám + dấu X
+        isHeldByOther -> Triple(colors.seatHeldBg, colors.seatHeldBorder, colors.seatHeldText)       // Người khác giữ: Tím
+        isSelected -> Triple(colors.seatSelectedBg, colors.seatSelectedBorder, colors.seatSelectedText) // Tôi đang chọn: Đỏ chuẩn
+        isVip -> Triple(colors.seatVipBg, colors.seatVipBorder, colors.seatVipText)                  // VIP trống: Vàng/Cam dịu mắt
+        else -> Triple(colors.seatNormalBg, colors.seatNormalBorder, colors.seatNormalText)          // Thường trống
     }
+    val borderWidth = if (isVip && !isSelected && !isBooked && !isHeldByOther && !colors.isDark) 1.25.dp else 1.dp
 
     Box(
         modifier = Modifier
             .size(34.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(6.dp))
+            .border(borderWidth, border, RoundedCornerShape(6.dp))
             .clickable(enabled = !isBooked && !isHeldByOther) { onClick() },
         contentAlignment = Alignment.Center
     ) {
@@ -409,6 +402,7 @@ fun ScreenArcHeader() {
 // Composable: Chú thích loại ghế dưới đáy
 @Composable
 fun SeatLegendBar() {
+    val colors = CineTheme.colors
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -420,21 +414,21 @@ fun SeatLegendBar() {
             horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            LegendItem(color = CineInputBackground, border = SeatNormalBorder, label = "Thường")
-            LegendItem(color = SeatVipBg, border = SeatVipBorder, label = "VIP")
-            LegendItem(color = CineRedPrimary, border = CineRedPrimary, label = "Đang chọn")
+            LegendItem(color = colors.seatNormalBg, border = colors.seatNormalBorder, label = "Thường")
+            LegendItem(color = colors.seatVipBg, border = colors.seatVipBorder, label = "VIP")
+            LegendItem(color = colors.seatSelectedBg, border = colors.seatSelectedBorder, label = "Đang chọn")
         }
         Row(
             horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            LegendItem(color = SeatHeldBg, border = SeatHeldBorder, label = "Đang giữ")
+            LegendItem(color = colors.seatHeldBg, border = colors.seatHeldBorder, label = "Đang giữ")
             LegendItem(
-                color = SeatBookedBg,
-                border = SeatBookedBorder,
+                color = colors.seatBookedBg,
+                border = colors.seatBookedBorder,
                 label = "Đã đặt",
                 showCloseIcon = true,
-                iconTint = SeatBookedIcon
+                iconTint = colors.seatBookedIcon
             )
         }
     }

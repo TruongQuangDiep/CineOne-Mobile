@@ -84,7 +84,8 @@ fun NotificationDetailScreen(
 
                 uiState.detailNotification != null -> {
                     val item = uiState.detailNotification!!
-                    val meta = remember(item.type) { notificationMeta(item.type) }
+                    val isDark = CineTheme.colors.isDark
+                    val meta = remember(item.type, isDark) { notificationMeta(item.type, isDark) }
 
                     Column(
                         modifier = Modifier

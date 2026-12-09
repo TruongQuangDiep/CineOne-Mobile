@@ -30,6 +30,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -875,14 +876,14 @@ private fun PromotionBannerCard(
     promotion: HomePromotionItem,
     onClick: () -> Unit
 ) {
-    val isDark = CineTheme.colors == DarkCineColors
+    val isDark = CineTheme.colors.isDark
     val cardGradient = if (isDark) {
         listOf(CineSurfaceCard, Color(0xFF2B1216))
     } else {
         listOf(Color.White, Color(0xFFFFF1F2)) // Trắng -> hồng nhạt dịu mắt
     }
     val cardBorder = if (isDark) CineBorder else Color(0xFFFECDD3)
-    val codeColor = if (isDark) CineWarning else Color(0xFFD97706) // Vàng đậm dễ đọc trên nền sáng
+    val codeColor = CineWarning // Tự động đậm hơn trên nền sáng
 
     Box(
         modifier = Modifier
@@ -1068,63 +1069,81 @@ private fun CineOneBottomBar(
     unreadNotificationCount: Int,
     onTabSelected: (HomeBottomTab) -> Unit
 ) {
-    NavigationBar(
-        containerColor = CineSurfaceCard,
-        tonalElevation = 8.dp
+    Surface(
+        color = CineSurfaceCard,
+        tonalElevation = 0.dp,
+        shadowElevation = 4.dp
     ) {
-        HomeBottomTab.entries.forEach { tab ->
-            val selected = tab == selectedTab
-            NavigationBarItem(
-                selected = selected,
-                onClick = { onTabSelected(tab) },
-                icon = {
-                    val iconComposable: @Composable () -> Unit = {
-                        Icon(
-                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = tab.label,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = CineDivider, thickness = 1.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .height(56.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HomeBottomTab.entries.forEach { tab ->
+                    val selected = tab == selectedTab
+                    val tint = if (selected) CineRedPrimary else CineTextGray
+                    val interactionSource = remember { MutableInteractionSource() }
 
-                    if (tab == HomeBottomTab.NOTIFICATION && unreadNotificationCount > 0) {
-                        BadgedBox(
-                            badge = {
-                                Badge(
-                                    containerColor = CineRedPrimary,
-                                    contentColor = Color.White,
-                                    modifier = Modifier.offset(x = 2.dp, y = (-2).dp)
-                                ) {
-                                    Text(
-                                        text = if (unreadNotificationCount > 99) "99+" else unreadNotificationCount.toString(),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
-                                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null
+                            ) { onTabSelected(tab) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        val iconComposable: @Composable () -> Unit = {
+                            Icon(
+                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = tab.label,
+                                tint = tint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        if (tab == HomeBottomTab.NOTIFICATION && unreadNotificationCount > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge(
+                                        containerColor = CineRedPrimary,
+                                        contentColor = Color.White,
+                                        modifier = Modifier.offset(x = 2.dp, y = (-2).dp)
+                                    ) {
+                                        Text(
+                                            text = if (unreadNotificationCount > 99) "99+" else unreadNotificationCount.toString(),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
+                            ) {
+                                iconComposable()
                             }
-                        ) {
+                        } else {
                             iconComposable()
                         }
-                    } else {
-                        iconComposable()
+
+                        Spacer(modifier = Modifier.height(3.dp))
+
+                        Text(
+                            text = tab.label,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = tint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                },
-                label = {
-                    Text(
-                        text = tab.label,
-                        fontSize = 11.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                        maxLines = 1
-                    )
-                },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = CineRedPrimary,
-                    selectedTextColor = CineRedPrimary,
-                    indicatorColor = CineRedPrimary.copy(alpha = 0.15f),
-                    unselectedIconColor = CineTextGray,
-                    unselectedTextColor = CineTextGray
-                )
-            )
+                }
+            }
         }
     }
 }
@@ -1239,7 +1258,7 @@ private fun QuickProfileTab(
                         Icon(
                             imageVector = Icons.Default.Star,
                             contentDescription = null,
-                            tint = Color(0xFFFFD700),
+                            tint = CineGold,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -1247,7 +1266,7 @@ private fun QuickProfileTab(
                             text = userTier,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFFFD700)
+                            color = CineGold
                         )
                     }
                 }
@@ -1371,7 +1390,7 @@ private fun QuickProfileTab(
             ) {
                 Text(
                     text = "ĐĂNG NHẬP",
-                    color = CineTextWhite,
+                    color = CineOnPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
                 )
@@ -1655,7 +1674,7 @@ fun ProfileDetailScreen(
                     Icon(
                         imageVector = Icons.Default.Star,
                         contentDescription = null,
-                        tint = Color(0xFFFFD700),
+                        tint = CineGold,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
@@ -1663,7 +1682,7 @@ fun ProfileDetailScreen(
                         text = membershipTier.ifBlank { "NORMAL" },
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFFD700)
+                        color = CineGold
                     )
                 }
             }
@@ -1961,7 +1980,7 @@ fun ProfileDetailScreen(
                 colors = ButtonDefaults.buttonColors(
                     containerColor = CineRedPrimary,
                     disabledContainerColor = CineBorderMuted,
-                    contentColor = CineTextWhite,
+                    contentColor = CineOnPrimary,
                     disabledContentColor = CineTextMuted
                 ),
                 modifier = Modifier
@@ -1970,7 +1989,7 @@ fun ProfileDetailScreen(
             ) {
                 if (uiState.isLoading) {
                     CircularProgressIndicator(
-                        color = CineTextWhite,
+                        color = CineOnPrimary,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(20.dp)
                     )
@@ -1979,7 +1998,7 @@ fun ProfileDetailScreen(
                         text = "LƯU",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (hasChanges) CineTextWhite else CineTextMuted
+                        color = if (hasChanges) CineOnPrimary else CineTextMuted
                     )
                 }
             }
@@ -2131,7 +2150,7 @@ fun ProfileDetailScreen(
                     enabled = !isVerifyingPhone
                 ) {
                     if (isVerifyingPhone) {
-                        CircularProgressIndicator(color = CineTextWhite, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(color = CineOnPrimary, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     } else {
                         Text(if (!isOtpSent) "Gửi mã OTP" else "Xác nhận OTP", fontSize = 13.sp)
                     }
@@ -2835,7 +2854,7 @@ fun HomeLocationSetupScreen(
                     ) {
                         if (isSaving) {
                             CircularProgressIndicator(
-                                color = CineTextWhite,
+                                color = CineOnPrimary,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -2844,7 +2863,7 @@ fun HomeLocationSetupScreen(
                                 text = "Lưu",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = CineTextWhite
+                                color = CineOnPrimary
                             )
                         }
                     }
@@ -3180,6 +3199,7 @@ private fun FullScreenMapPinDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(CineSurfaceCard)
+                        .statusBarsPadding()
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -3244,6 +3264,7 @@ private fun FullScreenMapPinDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(CineSurfaceCard)
+                        .navigationBarsPadding()
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -3289,7 +3310,7 @@ private fun FullScreenMapPinDialog(
                             text = "Xác nhận vị trí ghim",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            color = CineTextWhite
+                            color = CineOnPrimary
                         )
                     }
                 }
@@ -3492,7 +3513,7 @@ private fun AddressDropdownField(
                                             text = "Dùng: \"${searchQuery.trim()}\"",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = CineTextWhite
+                                            color = CineOnPrimary
                                         )
                                     }
                                 }
@@ -3899,7 +3920,7 @@ private fun SettingsNotificationToggleRow(
             checked = enabled,
             onCheckedChange = onToggle,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = CineTextWhite,
+                checkedThumbColor = CineOnPrimary,
                 checkedTrackColor = CineRedPrimary,
                 uncheckedThumbColor = CineTextGray,
                 uncheckedTrackColor = CineInputBackground,
@@ -4144,12 +4165,12 @@ private fun ChangePasswordStandardDialog(
             ) {
                 if (uiState.isLoading) {
                     CircularProgressIndicator(
-                        color = CineTextWhite,
+                        color = CineOnPrimary,
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp
                     )
                 } else {
-                    Text("Lưu mật khẩu", color = CineTextWhite, fontWeight = FontWeight.Bold)
+                    Text("Lưu mật khẩu", color = CineOnPrimary, fontWeight = FontWeight.Bold)
                 }
             }
         },

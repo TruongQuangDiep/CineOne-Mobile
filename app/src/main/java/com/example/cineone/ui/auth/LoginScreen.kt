@@ -62,6 +62,8 @@ fun LoginScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(CineBackgroundDark)
+            .systemBarsPadding()
+            .imePadding()
             .padding(horizontal = 24.dp)
     ) {
         Column(
@@ -167,7 +169,7 @@ fun LoginScreen(
                 TextButton(onClick = { navController.navigate(Screen.ForgotPassword.route) }) {
                     Text(
                         text = "Quên mật khẩu?",
-                        color = Color.LightGray,
+                        color = CineTextGray,
                         fontSize = 13.sp
                     )
                 }
@@ -215,12 +217,12 @@ fun LoginScreen(
             ) {
                 if (authState.isLoading) {
                     CircularProgressIndicator(
-                        color = CineTextWhite,
+                        color = CineOnPrimary,
                         modifier = Modifier.size(24.dp),
                         strokeWidth = 2.dp
                     )
                 } else {
-                    Text("Đăng nhập", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = CineTextWhite)
+                    Text("Đăng nhập", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = CineOnPrimary)
                 }
             }
 
