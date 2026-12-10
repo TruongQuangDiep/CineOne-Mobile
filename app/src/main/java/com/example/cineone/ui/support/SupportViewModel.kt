@@ -60,7 +60,10 @@ class SupportViewModel(
     private val createSupportUseCase: CreateSupportUseCase,
     private val getMySupportRequestsUseCase: GetMySupportRequestsUseCase,
     private val getFaqListUseCase: GetFaqListUseCase,
-    private val getTicketsUseCase: GetTicketsUseCase
+    private val getTicketsUseCase: GetTicketsUseCase,
+    private val isLoggedInProvider: () -> Boolean = {
+        CineOneApp.instance.networkModule.sessionManager.isLoggedIn()
+    }
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SupportUiState())
@@ -79,7 +82,7 @@ class SupportViewModel(
     }
 
     fun loadMyRequests() {
-        val isLoggedIn = CineOneApp.instance.networkModule.sessionManager.isLoggedIn()
+        val isLoggedIn = isLoggedInProvider()
         if (!isLoggedIn) {
             _uiState.update {
                 it.copy(
@@ -135,7 +138,7 @@ class SupportViewModel(
     }
 
     fun loadUserTicketsForPicker() {
-        val isLoggedIn = CineOneApp.instance.networkModule.sessionManager.isLoggedIn()
+        val isLoggedIn = isLoggedInProvider()
         if (!isLoggedIn) return
         viewModelScope.launch {
             val combined = mutableListOf<Ticket>()

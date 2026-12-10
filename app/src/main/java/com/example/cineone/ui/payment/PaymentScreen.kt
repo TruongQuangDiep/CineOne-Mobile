@@ -49,6 +49,9 @@ fun PaymentScreen(
     bookingCode: String,
     amount: Long,
     movieTitle: String,
+    cinemaName: String = "",
+    startTime: String = "",
+    seatNames: String = "",
     viewModel: PaymentViewModel = viewModel(factory = PaymentViewModel.Factory)
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -75,7 +78,10 @@ fun PaymentScreen(
             bookingId = bookingId,
             bookingCode = bookingCode,
             amount = amount,
-            movieTitle = movieTitle
+            movieTitle = movieTitle,
+            cinemaName = cinemaName,
+            startTime = startTime,
+            seatNames = seatNames
         )
     }
 
@@ -85,8 +91,12 @@ fun PaymentScreen(
                 Screen.PaymentResult.createRoute(
                     bookingId = bookingId,
                     bookingCode = bookingCode,
-                    movieTitle = movieTitle,
-                    amount = amount
+                    movieTitle = uiState.movieTitle.ifBlank { movieTitle },
+                    amount = amount,
+                    cinemaName = uiState.cinemaName.ifBlank { cinemaName },
+                    roomName = uiState.roomName,
+                    startTime = uiState.startTime.ifBlank { startTime },
+                    seatNames = uiState.seatNames.ifBlank { seatNames }
                 )
             ) {
                 popUpTo(Screen.Home.route) { inclusive = false }

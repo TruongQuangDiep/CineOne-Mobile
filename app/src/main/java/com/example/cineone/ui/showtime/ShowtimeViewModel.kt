@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.cineone.CineOneApp
 import com.example.cineone.core.common.Resource
+import com.example.cineone.core.util.DateTimeUtils
 import com.example.cineone.core.util.ExactTimeRangeFilter
 import com.example.cineone.core.util.LocationFilterMode
 import com.example.cineone.core.util.LocationUtils
@@ -20,12 +21,14 @@ import com.example.cineone.domain.usecase.GetCinemasUseCase
 import com.example.cineone.domain.usecase.GetShowtimesUseCase
 import com.example.cineone.ui.movie.MovieViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 data class DateItem(
@@ -74,7 +77,8 @@ data class ShowtimeUiState(
 class ShowtimeViewModel(
     private val getShowtimesUseCase: GetShowtimesUseCase,
     private val getCinemasUseCase: GetCinemasUseCase? = null,
-    private val authRepository: AuthRepository? = null
+    private val authRepository: AuthRepository? = null,
+    private val nowProvider: () -> LocalDateTime = { DateTimeUtils.nowVietnam() }
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ShowtimeUiState())
@@ -83,6 +87,7 @@ class ShowtimeViewModel(
     private var rawShowtimes: List<Showtime> = emptyList()
     private var allCinemas: List<Cinema> = emptyList()
     private var initializedCriteria = false
+    private var showtimesLoadJob: Job? = null
 
     init {
         generateUpcomingDates()
@@ -403,7 +408,8 @@ class ShowtimeViewModel(
 
     fun loadShowtimes(movieId: Long, date: String? = null) {
         val queryDate = date ?: _uiState.value.selectedDate
-        viewModelScope.launch {
+        showtimesLoadJob?.cancel()
+        showtimesLoadJob = viewModelScope.launch {
             loadShowtimesInternal(movieId = movieId, queryDate = queryDate, loadCinemasAsync = true)
         }
     }
@@ -413,9 +419,12 @@ class ShowtimeViewModel(
         queryDate: String = _uiState.value.selectedDate,
         loadCinemasAsync: Boolean = false
     ) {
+        rawShowtimes = emptyList()
         _uiState.value = _uiState.value.copy(
             isLoading = true,
-            errorMessage = null
+            errorMessage = null,
+            cinemaGroups = emptyList(),
+            showtimesByCinema = emptyMap()
         )
 
         // 1. Lấy danh sách rạp từ RAM/Disk cache trước (0ms), nếu chưa có thì tải ngầm song song
@@ -476,7 +485,11 @@ class ShowtimeViewModel(
                 rawShowtimes = combinedShowtimes.distinctBy { it.showtimeId }
 
                 val cinemaMap = allCinemas.associateBy { it.cinemaId }
-                val brandsFromShowtimes = rawShowtimes.mapNotNull { st ->
+                val now = nowProvider()
+                val upcomingShowtimes = rawShowtimes.filter {
+                    DateTimeUtils.isShowtimeUpcoming(it.startTime, it.status, now)
+                }
+                val brandsFromShowtimes = upcomingShowtimes.mapNotNull { st ->
                     val c = cinemaMap[st.cinemaId]
                     val b = c?.brandName?.trim().orEmpty()
                     if (b.isNotBlank()) b else st.cinemaName.trim().split(" ").firstOrNull()?.ifBlank { null }
@@ -524,6 +537,7 @@ class ShowtimeViewModel(
             }
         }
 
+        rawShowtimes = combinedShowtimes.distinctBy { it.showtimeId }
         if (rawShowtimes.isEmpty()) {
             _uiState.value = _uiState.value.copy(
                 isLoading = false,
@@ -533,8 +547,13 @@ class ShowtimeViewModel(
         }
     }
 
+    fun refreshUpcomingShowtimes() {
+        recomputeFilteredGroups()
+    }
+
     private fun recomputeFilteredGroups() {
         val state = _uiState.value
+        val now = nowProvider()
         val cinemaMap = allCinemas.associateBy { it.cinemaId }
         val filteredByDistance = MovieViewModel.filterAndSortCinemas(
             cinemas = allCinemas,
@@ -549,6 +568,9 @@ class ShowtimeViewModel(
         ).associateBy { it.cinema.cinemaId }
 
         val slotFiltered = rawShowtimes.filter { st ->
+            if (!DateTimeUtils.isShowtimeUpcoming(st.startTime, st.status, now)) {
+                return@filter false
+            }
             val exactRange = state.exactTimeRange
             if (exactRange != null && exactRange.hasBounds()) {
                 exactRange.matches(st.startTime, state.selectedDate)

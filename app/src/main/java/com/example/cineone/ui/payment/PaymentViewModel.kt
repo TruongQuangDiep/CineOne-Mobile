@@ -23,6 +23,10 @@ data class PaymentUiState(
     val bookingCode: String = "",
     val amount: Long = 0L,
     val movieTitle: String = "",
+    val cinemaName: String = "",
+    val roomName: String = "",
+    val startTime: String = "",
+    val seatNames: String = "",
     val qrCode: String = "",
     val checkoutUrl: String = "",
     val remainingSeconds: Int = 600, // 10 phút giữ ghế
@@ -41,13 +45,24 @@ class PaymentViewModel(
     private var countdownJob: Job? = null
     private var pollingJob: Job? = null
 
-    fun initPayment(bookingId: Long, bookingCode: String, amount: Long, movieTitle: String) {
+    fun initPayment(
+        bookingId: Long,
+        bookingCode: String,
+        amount: Long,
+        movieTitle: String,
+        cinemaName: String = "",
+        startTime: String = "",
+        seatNames: String = ""
+    ) {
         if (_uiState.value.bookingId == bookingId && _uiState.value.qrCode.isNotBlank()) return
         _uiState.value = _uiState.value.copy(
             bookingId = bookingId,
             bookingCode = bookingCode,
             amount = amount,
             movieTitle = movieTitle,
+            cinemaName = cinemaName,
+            startTime = startTime,
+            seatNames = seatNames,
             isLoading = true,
             errorMessage = null
         )
@@ -122,7 +137,14 @@ class PaymentViewModel(
                     if (res is Resource.Success) {
                         val status = res.data
                         if (status?.isPaid == true || "PAID".equals(status?.status, true) || "CONFIRMED".equals(status?.bookingStatus, true) || "SUCCESS".equals(status?.status, true)) {
-                            _uiState.value = _uiState.value.copy(isPaid = true)
+                            _uiState.value = _uiState.value.copy(
+                                isPaid = true,
+                                movieTitle = status?.movieTitle?.takeIf { it.isNotBlank() } ?: _uiState.value.movieTitle,
+                                cinemaName = status?.cinemaName?.takeIf { it.isNotBlank() } ?: _uiState.value.cinemaName,
+                                roomName = status?.roomName?.takeIf { it.isNotBlank() } ?: _uiState.value.roomName,
+                                startTime = status?.showtimeStart?.takeIf { it.isNotBlank() } ?: _uiState.value.startTime,
+                                seatNames = status?.seatCodes?.takeIf { it.isNotBlank() } ?: _uiState.value.seatNames
+                            )
                             countdownJob?.cancel()
                         } else if ("EXPIRED".equals(status?.status, true) || "CANCELLED".equals(status?.status, true)) {
                             _uiState.value = _uiState.value.copy(remainingSeconds = 0, isExpired = true)
@@ -149,7 +171,15 @@ class PaymentViewModel(
                         _uiState.value = _uiState.value.copy(isLoading = false)
                         val isPaid = res.data?.isPaid == true || "PAID".equals(res.data?.status, true) || "CONFIRMED".equals(res.data?.bookingStatus, true)
                         if (isPaid) {
-                            _uiState.value = _uiState.value.copy(isPaid = true)
+                            val data = res.data
+                            _uiState.value = _uiState.value.copy(
+                                isPaid = true,
+                                movieTitle = data?.movieTitle?.takeIf { it.isNotBlank() } ?: _uiState.value.movieTitle,
+                                cinemaName = data?.cinemaName?.takeIf { it.isNotBlank() } ?: _uiState.value.cinemaName,
+                                roomName = data?.roomName?.takeIf { it.isNotBlank() } ?: _uiState.value.roomName,
+                                startTime = data?.showtimeStart?.takeIf { it.isNotBlank() } ?: _uiState.value.startTime,
+                                seatNames = data?.seatCodes?.takeIf { it.isNotBlank() } ?: _uiState.value.seatNames
+                            )
                             countdownJob?.cancel()
                             onResult?.invoke(true, "Thanh toán thành công")
                         } else {

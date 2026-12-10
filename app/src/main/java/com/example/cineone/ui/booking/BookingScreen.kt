@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import com.example.cineone.core.util.DateTimeUtils
 import com.example.cineone.navigation.Screen
 import com.example.cineone.ui.theme.*
 import java.text.DecimalFormat
@@ -135,7 +136,10 @@ fun BookingScreen(
                                                 bookingId = booking.bookingId,
                                                 bookingCode = booking.bookingCode,
                                                 amount = uiState.finalAmount,
-                                                movieTitle = uiState.movieTitle
+                                                movieTitle = uiState.movieTitle,
+                                                cinemaName = uiState.cinemaName,
+                                                startTime = uiState.startTime,
+                                                seatNames = uiState.seatNames
                                             )
                                         )
                                     }
@@ -191,7 +195,12 @@ fun BookingScreen(
                         Spacer(Modifier.height(6.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Suất chiếu:", color = CineTextGray, fontSize = 14.sp)
-                            Text(uiState.startTime.ifBlank { "Hôm nay" }, color = CineTextWhite, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                            Text(
+                                DateTimeUtils.formatShowtimeDateTime(uiState.startTime, fallback = "Hôm nay"),
+                                color = CineTextWhite,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.sp
+                            )
                         }
                         Spacer(Modifier.height(6.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -628,7 +637,10 @@ fun BookingScreen(
                                                         bookingId = booking.bookingId,
                                                         bookingCode = booking.bookingCode,
                                                         amount = uiState.finalAmount,
-                                                        movieTitle = uiState.movieTitle
+                                                        movieTitle = uiState.movieTitle,
+                                                        cinemaName = uiState.cinemaName,
+                                                        startTime = uiState.startTime,
+                                                        seatNames = uiState.seatNames
                                                     )
                                                 )
                                             }

@@ -19,6 +19,7 @@ class ShowtimeApi(private val client: HttpClient) {
             if (movieId != null) parameter("movieId", movieId)
             if (cinemaId != null) parameter("cinemaId", cinemaId)
             if (!date.isNullOrBlank()) parameter("date", date)
+            parameter("upcomingOnly", true)
             parameter("page", page)
         }.body()
     }

@@ -137,4 +137,51 @@ class PaymentViewModelTest {
         assertTrue(state.isExpired)
         assertEquals(0, state.remainingSeconds)
     }
+
+    @Test
+    fun pollingReceivesPaid_populatesRealTicketDetailsAndPreservesFallback() = runTest(testDispatcher) {
+        val repo = FakePaymentRepository().apply {
+            linkResponse = PaymentLinkResponseDto(
+                orderCode = 777L,
+                qrCode = "vietqr-paid",
+                status = "PENDING",
+                remainingSeconds = 600L
+            )
+            statusResponse = PaymentStatusDto(
+                bookingId = 40L,
+                bookingCode = "CNE40",
+                bookingStatus = "CONFIRMED",
+                isPaid = true,
+                status = "SUCCESS",
+                movieTitle = "Deadpool và Wolverine",
+                cinemaName = "Beta Quang Trung",
+                roomName = "Room 01",
+                showtimeStart = "19:00 - 11/12/2026",
+                seatCodes = "F6"
+            )
+        }
+        val viewModel = PaymentViewModel(repo)
+
+        viewModel.initPayment(
+            bookingId = 40L,
+            bookingCode = "CNE40",
+            amount = 95000L,
+            movieTitle = "Deadpool",
+            cinemaName = "Beta Fallback",
+            startTime = "2026-12-11T19:00:00",
+            seatNames = "F6"
+        )
+        runCurrent()
+
+        advanceTimeBy(2_100L)
+        runCurrent()
+
+        val state = viewModel.uiState.value
+        assertTrue(state.isPaid)
+        assertEquals("Deadpool và Wolverine", state.movieTitle)
+        assertEquals("Beta Quang Trung", state.cinemaName)
+        assertEquals("Room 01", state.roomName)
+        assertEquals("19:00 - 11/12/2026", state.startTime)
+        assertEquals("F6", state.seatNames)
+    }
 }

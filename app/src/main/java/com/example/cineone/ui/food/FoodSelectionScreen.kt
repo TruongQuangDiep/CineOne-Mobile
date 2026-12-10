@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import com.example.cineone.core.util.DateTimeUtils
 import com.example.cineone.domain.model.Fnb
 import com.example.cineone.ui.common.FoodListSkeleton
 import com.example.cineone.ui.theme.*
@@ -243,7 +244,11 @@ fun FoodSelectionScreen(
 
                         // Thông tin phim & rạp
                         Text(text = movieTitle, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = CineRedPrimary)
-                        Text(text = "$cinemaName • Suất chiếu: $startTime", fontSize = 13.sp, color = CineTextGray)
+                        Text(
+                            text = "$cinemaName • Suất chiếu: ${DateTimeUtils.formatShowtimeDateTime(startTime)}",
+                            fontSize = 13.sp,
+                            color = CineTextGray
+                        )
                         Spacer(modifier = Modifier.height(10.dp))
 
                         HorizontalDivider(color = CineDivider, thickness = 1.dp)

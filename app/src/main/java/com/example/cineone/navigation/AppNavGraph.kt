@@ -553,20 +553,29 @@ fun AppNavGraph(
                 navArgument("bookingId") { type = NavType.LongType },
                 navArgument("bookingCode") { type = NavType.StringType; defaultValue = "" },
                 navArgument("amount") { type = NavType.LongType; defaultValue = 0L },
-                navArgument("movieTitle") { type = NavType.StringType; defaultValue = "" }
+                navArgument("movieTitle") { type = NavType.StringType; defaultValue = "" },
+                navArgument("cinemaName") { type = NavType.StringType; defaultValue = "" },
+                navArgument("startTime") { type = NavType.StringType; defaultValue = "" },
+                navArgument("seatNames") { type = NavType.StringType; defaultValue = "" }
             )
         ) { backStackEntry ->
             val bookingId = backStackEntry.arguments?.getLong("bookingId") ?: 0L
             val bookingCode = backStackEntry.arguments?.getString("bookingCode") ?: ""
             val amount = backStackEntry.arguments?.getLong("amount") ?: 0L
             val movieTitle = backStackEntry.arguments?.getString("movieTitle") ?: ""
+            val cinemaName = backStackEntry.arguments?.getString("cinemaName") ?: ""
+            val startTime = backStackEntry.arguments?.getString("startTime") ?: ""
+            val seatNames = backStackEntry.arguments?.getString("seatNames") ?: ""
 
             PaymentScreen(
                 navController = navController,
                 bookingId = bookingId,
                 bookingCode = bookingCode,
                 amount = amount,
-                movieTitle = movieTitle
+                movieTitle = movieTitle,
+                cinemaName = cinemaName,
+                startTime = startTime,
+                seatNames = seatNames
             )
         }
 
@@ -577,20 +586,32 @@ fun AppNavGraph(
                 navArgument("bookingId") { type = NavType.LongType },
                 navArgument("bookingCode") { type = NavType.StringType; defaultValue = "" },
                 navArgument("movieTitle") { type = NavType.StringType; defaultValue = "" },
-                navArgument("amount") { type = NavType.LongType; defaultValue = 0L }
+                navArgument("amount") { type = NavType.LongType; defaultValue = 0L },
+                navArgument("cinemaName") { type = NavType.StringType; defaultValue = "" },
+                navArgument("roomName") { type = NavType.StringType; defaultValue = "" },
+                navArgument("startTime") { type = NavType.StringType; defaultValue = "" },
+                navArgument("seatNames") { type = NavType.StringType; defaultValue = "" }
             )
         ) { backStackEntry ->
             val bookingId = backStackEntry.arguments?.getLong("bookingId") ?: 0L
             val bookingCode = backStackEntry.arguments?.getString("bookingCode") ?: ""
             val movieTitle = backStackEntry.arguments?.getString("movieTitle") ?: ""
             val amount = backStackEntry.arguments?.getLong("amount") ?: 0L
+            val cinemaName = backStackEntry.arguments?.getString("cinemaName") ?: ""
+            val roomName = backStackEntry.arguments?.getString("roomName") ?: ""
+            val startTime = backStackEntry.arguments?.getString("startTime") ?: ""
+            val seatNames = backStackEntry.arguments?.getString("seatNames") ?: ""
 
             PaymentResultScreen(
                 navController = navController,
                 bookingId = bookingId,
                 bookingCode = bookingCode,
                 movieTitle = movieTitle,
-                amount = amount
+                amount = amount,
+                cinemaName = cinemaName,
+                roomName = roomName,
+                startTime = startTime,
+                seatNames = seatNames
             )
         }
 
