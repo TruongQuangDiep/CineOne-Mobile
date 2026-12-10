@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
@@ -35,7 +36,8 @@ class AiRepositoryImpl(
     private val aiApi: AiApi,
     private val movieRepository: MovieRepository,
     private val cinemaRepository: CinemaRepository,
-    private val showtimeRepository: ShowtimeRepository
+    private val showtimeRepository: ShowtimeRepository,
+    private val nowProvider: () -> LocalDateTime = { DateTimeUtils.nowVietnam() }
 ) : AiRepository {
 
     override fun askAssistant(
@@ -403,7 +405,9 @@ class AiRepositoryImpl(
             effectiveCriteria.brand.isNotBlank() ||
             effectiveCriteria.cinemaName.isNotBlank()
 
+        val now = nowProvider()
         val slotFilteredShowtimes = showtimesForDate.filter { st ->
+            val isUpcoming = DateTimeUtils.isShowtimeUpcoming(st.startTime, st.status, now)
             val matchesSlot = effectiveCriteria.matchesShowtimeTime(st.startTime, targetDate)
             val matchesCinema = if (hasCinemaConstraint && cinemas.isNotEmpty()) {
                 val byId = matchingCinemaMap.containsKey(st.cinemaId)
@@ -420,7 +424,7 @@ class AiRepositoryImpl(
             } else {
                 true
             }
-            matchesSlot && matchesCinema
+            isUpcoming && matchesSlot && matchesCinema
         }
 
         val showtimesByMovieId = slotFilteredShowtimes.groupBy { it.movieId }

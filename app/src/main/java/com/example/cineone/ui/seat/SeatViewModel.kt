@@ -35,7 +35,8 @@ data class SeatUiState(
 class SeatViewModel(
     private val getSeatsUseCase: GetSeatsUseCase,
     private val holdSeatsUseCase: HoldSeatsUseCase,
-    private val releaseSeatsUseCase: ReleaseSeatsUseCase
+    private val releaseSeatsUseCase: ReleaseSeatsUseCase,
+    private val enableRealtimeListener: Boolean = true
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SeatUiState())
@@ -66,7 +67,9 @@ class SeatViewModel(
                             errorMessage = null
                         )
                         // Bắt đầu lắng nghe Realtime từ Firestore ngay sau khi có layout
-                        listenHeldSeatsRealtime(showtimeId)
+                        if (enableRealtimeListener) {
+                            listenHeldSeatsRealtime(showtimeId)
+                        }
                     }
                     is Resource.Error -> {
                         _uiState.value = _uiState.value.copy(
@@ -191,13 +194,21 @@ class SeatViewModel(
             viewModelScope.launch {
                 holdSeatsUseCase(currentShowtimeId, listOf(seatId)).collect { resource ->
                     if (resource is Resource.Error) {
-                        // Nếu server báo xung đột (bị người khác vừa giữ trước), tự gỡ khỏi danh sách
+                        // Nếu server báo xung đột (bị người khác vừa giữ trước) hoặc suất đã đóng, tự gỡ khỏi danh sách
                         currentSelected.remove(seatId)
                         if (currentSelected.isEmpty()) {
                             countdownJob?.cancel()
                         }
+                        var updatedTotal = 0.0
+                        val currentSeats = currentState.seatsByRow.values.flatten()
+                        currentSelected.forEach { id ->
+                            val s = currentSeats.find { it.seatId == id }
+                            val p = if (s?.seatType == "VIP") currentState.basePrice + 20000.0 else currentState.basePrice
+                            updatedTotal += p
+                        }
                         _uiState.value = _uiState.value.copy(
                             selectedSeatIds = currentSelected,
+                            totalPrice = updatedTotal,
                             errorMessage = resource.message ?: "Ghế vừa bị người khác chọn"
                         )
                     }
@@ -253,6 +264,10 @@ class SeatViewModel(
         } else {
             onComplete()
         }
+    }
+
+    fun clearError() {
+        _uiState.value = _uiState.value.copy(errorMessage = null)
     }
 
     override fun onCleared() {

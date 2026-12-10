@@ -16,6 +16,7 @@ import java.text.Normalizer
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.atan2
@@ -221,8 +222,46 @@ enum class LocationFilterMode {
 }
 
 object DateTimeUtils {
+    private val vietnamZoneId: ZoneId = ZoneId.of("Asia/Ho_Chi_Minh")
     private val isoDateFormatter = DateTimeFormatter.ofPattern("uuuu-MM-dd")
     private val displayDateFormatter = DateTimeFormatter.ofPattern("dd/MM/uuuu")
+    private val showtimeDateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm - dd/MM/uuuu")
+
+    fun nowVietnam(): LocalDateTime = LocalDateTime.now(vietnamZoneId)
+
+    fun formatShowtimeDateTime(isoDateTime: String?, fallback: String = ""): String {
+        if (isoDateTime.isNullOrBlank()) return fallback
+        val dt = parseShowtimeStartDateTime(isoDateTime)
+        return dt?.format(showtimeDateTimeFormatter) ?: isoDateTime
+    }
+
+    fun parseShowtimeStartDateTime(isoDateTime: String?): LocalDateTime? {
+        if (isoDateTime.isNullOrBlank()) return null
+        val trimmed = isoDateTime.trim()
+        runCatching {
+            return LocalDateTime.parse(trimmed, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+        }
+        if (trimmed.length >= 16 && trimmed.contains("T")) {
+            return runCatching {
+                val datePart = LocalDate.parse(trimmed.substring(0, 10))
+                val timePart = LocalTime.parse(trimmed.substring(11, 16))
+                datePart.atTime(timePart)
+            }.getOrNull()
+        }
+        return null
+    }
+
+    fun isShowtimeUpcoming(
+        isoDateTime: String?,
+        status: String? = "OPEN",
+        now: LocalDateTime = nowVietnam()
+    ): Boolean {
+        if (!status.isNullOrBlank() && !status.trim().equals("OPEN", ignoreCase = true)) {
+            return false
+        }
+        val startDt = parseShowtimeStartDateTime(isoDateTime) ?: return false
+        return startDt.isAfter(now)
+    }
 
     fun formatReleaseDate(raw: String?): String {
         if (raw.isNullOrBlank()) return "Đang cập nhật"

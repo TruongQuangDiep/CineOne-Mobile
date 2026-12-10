@@ -2,6 +2,7 @@ package com.example.cineone.ui.movie
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -578,16 +579,25 @@ fun MovieSearchScreen(
                                     navController?.navigate(Screen.MovieDetail.createRoute(movieId))
                                 },
                                 onShowtimeClick = { movieTitle, cinemaName, showtime ->
-                                    navController?.navigate(
-                                        Screen.SeatSelection.createRoute(
-                                            showtimeId = showtime.showtimeId,
-                                            cinemaId = showtime.cinemaId,
-                                            movieTitle = movieTitle,
-                                            cinemaName = cinemaName,
-                                            startTime = showtime.startTime,
-                                            basePrice = showtime.price.toString()
+                                    if (DateTimeUtils.isShowtimeUpcoming(showtime.startTime, showtime.status)) {
+                                        navController?.navigate(
+                                            Screen.SeatSelection.createRoute(
+                                                showtimeId = showtime.showtimeId,
+                                                cinemaId = showtime.cinemaId,
+                                                movieTitle = movieTitle,
+                                                cinemaName = cinemaName,
+                                                startTime = showtime.startTime,
+                                                basePrice = showtime.price.toString()
+                                            )
                                         )
-                                    )
+                                    } else {
+                                        viewModel.refreshUpcomingSearchShowtimes()
+                                        Toast.makeText(
+                                            context,
+                                            "Suất chiếu này đã bắt đầu, vui lòng chọn suất khác",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 },
                                 onSeeMoreClick = viewModel::loadMoreDateMovies
                             )

@@ -33,6 +33,7 @@ import com.example.cineone.ui.common.ShowtimeListSkeleton
 import com.example.cineone.ui.movie.MoviePosterBox
 import com.example.cineone.ui.movie.normalizeAgeBadge
 import com.example.cineone.ui.theme.*
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -52,6 +53,8 @@ fun CinemaDetailScreen(
 ) {
     val uiState by viewModel.detailUiState.collectAsState()
     val movieListState = rememberLazyListState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(uiState.selectedDate, uiState.selectedTimeSlot) {
         movieListState.scrollToItem(0)
@@ -89,6 +92,7 @@ fun CinemaDetailScreen(
         ?: cinemaName.ifBlank { "Chi tiết rạp" }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -364,16 +368,23 @@ fun CinemaDetailScreen(
                                                         .background(CineInputBackground)
                                                         .border(1.dp, CineBorder, RoundedCornerShape(8.dp))
                                                         .clickable {
-                                                            navController?.navigate(
-                                                                Screen.SeatSelection.createRoute(
-                                                                    showtimeId = st.showtimeId,
-                                                                    cinemaId = st.cinemaId,
-                                                                    movieTitle = movie.title,
-                                                                    cinemaName = displayCinemaName,
-                                                                    startTime = st.startTime,
-                                                                    basePrice = st.price.toString()
+                                                            if (DateTimeUtils.isShowtimeUpcoming(st.startTime, st.status)) {
+                                                                navController?.navigate(
+                                                                    Screen.SeatSelection.createRoute(
+                                                                        showtimeId = st.showtimeId,
+                                                                        cinemaId = st.cinemaId,
+                                                                        movieTitle = movie.title,
+                                                                        cinemaName = displayCinemaName,
+                                                                        startTime = st.startTime,
+                                                                        basePrice = st.price.toString()
+                                                                    )
                                                                 )
-                                                            )
+                                                            } else {
+                                                                viewModel.refreshUpcomingShowtimes()
+                                                                coroutineScope.launch {
+                                                                    snackbarHostState.showSnackbar("Suất chiếu này đã bắt đầu, vui lòng chọn suất khác")
+                                                                }
+                                                            }
                                                         }
                                                         .padding(horizontal = 12.dp, vertical = 7.dp),
                                                     contentAlignment = Alignment.Center

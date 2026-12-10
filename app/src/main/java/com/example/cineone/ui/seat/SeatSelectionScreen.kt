@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import com.example.cineone.core.util.DateTimeUtils
 import com.example.cineone.domain.model.Seat
 import com.example.cineone.navigation.Screen
 import androidx.compose.foundation.horizontalScroll
@@ -55,6 +56,7 @@ fun SeatSelectionScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var showExitConfirmDialog by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
     // Xử lý nút Back vật lý / cử chỉ vuốt của Android
     BackHandler(enabled = true) {
         if (uiState.selectedSeatIds.isNotEmpty()) {
@@ -72,9 +74,18 @@ fun SeatSelectionScreen(
         viewModel.loadSeats(showtimeId = showtimeId, basePrice = basePrice)
     }
 
+    LaunchedEffect(uiState.errorMessage, uiState.seatsByRow.isNotEmpty()) {
+        val msg = uiState.errorMessage
+        if (!msg.isNullOrBlank() && uiState.seatsByRow.isNotEmpty()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearError()
+        }
+    }
+
     val currencyFormatter = remember { DecimalFormat("#,### đ") }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -466,9 +477,5 @@ fun LegendItem(
 }
 
 fun formatDisplayTime(isoDateTime: String): String {
-    return if (isoDateTime.length >= 16 && isoDateTime.contains("T")) {
-        isoDateTime.substring(11, 16)
-    } else {
-        isoDateTime
-    }
+    return DateTimeUtils.formatShowtimeDateTime(isoDateTime)
 }

@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.cineone.CineOneApp
 import com.example.cineone.core.common.Resource
+import com.example.cineone.core.util.DateTimeUtils
 import com.example.cineone.core.util.ExactTimeRangeFilter
 import com.example.cineone.core.util.LocationFilterMode
 import com.example.cineone.core.util.LocationUtils
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDateTime
 
 data class CinemaMovieShowtimeItem(
     val movie: Movie,
@@ -72,7 +74,8 @@ class CinemaViewModel(
     private val getCinemasUseCase: GetCinemasUseCase,
     private val getShowtimesUseCase: GetShowtimesUseCase,
     private val getMoviesUseCase: GetMoviesUseCase,
-    private val authRepository: AuthRepository? = null
+    private val authRepository: AuthRepository? = null,
+    private val nowProvider: () -> LocalDateTime = { DateTimeUtils.nowVietnam() }
 ) : ViewModel() {
 
     private val _listUiState = MutableStateFlow(CinemaListUiState())
@@ -426,9 +429,11 @@ class CinemaViewModel(
     fun loadCinemaDetailData(cinemaId: Long, dateStr: String = _detailUiState.value.selectedDate) {
         detailJob?.cancel()
         detailJob = viewModelScope.launch {
+            rawCinemaShowtimes = emptyList()
             _detailUiState.value = _detailUiState.value.copy(
                 isLoading = true,
-                errorMessage = null
+                errorMessage = null,
+                movieShowtimes = emptyList()
             )
 
             if (cachedMoviesById.isEmpty()) {
@@ -485,6 +490,7 @@ class CinemaViewModel(
                 }
             }
 
+            rawCinemaShowtimes = showtimes.distinctBy { it.showtimeId }
             _detailUiState.value = _detailUiState.value.copy(
                 isLoading = false,
                 errorMessage = if (rawCinemaShowtimes.isEmpty()) lastErr else null
@@ -493,10 +499,18 @@ class CinemaViewModel(
         }
     }
 
+    fun refreshUpcomingShowtimes() {
+        recomputeDetailMovies()
+    }
+
     private fun recomputeDetailMovies() {
         val state = _detailUiState.value
+        val now = nowProvider()
         val exactRange = state.exactTimeRange
         val filtered = rawCinemaShowtimes.filter { st ->
+            if (!DateTimeUtils.isShowtimeUpcoming(st.startTime, st.status, now)) {
+                return@filter false
+            }
             if (exactRange != null && exactRange.hasBounds()) {
                 exactRange.matches(st.startTime, state.selectedDate)
             } else {

@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import com.example.cineone.core.util.DateTimeUtils
 import com.example.cineone.core.util.LocationFilterMode
 import com.example.cineone.core.util.LocationUtils
 import com.example.cineone.core.util.TimeSlotFilter
@@ -44,6 +45,7 @@ import com.example.cineone.ui.common.MissingHomeLocationDialog
 import com.example.cineone.ui.common.ShowtimeListSkeleton
 import com.example.cineone.ui.movie.CinemaBrandBadgeBox
 import com.example.cineone.ui.theme.*
+import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -70,6 +72,8 @@ fun ShowtimeScreen(
     val context = LocalContext.current
     var showLocationMenu by remember { mutableStateOf(false) }
     val showtimeListState = rememberLazyListState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(
         uiState.selectedDate,
@@ -149,6 +153,7 @@ fun ShowtimeScreen(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -533,6 +538,11 @@ fun ShowtimeScreen(
                     }
 
                     uiState.cinemaGroups.isEmpty() -> {
+                        val isTodayDefaultFilter =
+                            uiState.selectedDate == DateTimeUtils.nowVietnam().toLocalDate().toString() &&
+                                uiState.selectedTimeSlot == TimeSlotFilter.ALL &&
+                                uiState.selectedBrand == "Đề xuất" &&
+                                uiState.locationMode == LocationFilterMode.NONE
                         Column(
                             modifier = Modifier.align(Alignment.Center),
                             horizontalAlignment = Alignment.CenterHorizontally
@@ -545,7 +555,11 @@ fun ShowtimeScreen(
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = "Không có suất chiếu phù hợp với bộ lọc hiện tại",
+                                text = if (isTodayDefaultFilter) {
+                                    "Hôm nay không còn suất chiếu nào, vui lòng chọn ngày khác"
+                                } else {
+                                    "Không có suất chiếu phù hợp với bộ lọc hiện tại"
+                                },
                                 color = CineTextGray,
                                 fontSize = 15.sp
                             )
@@ -572,16 +586,23 @@ fun ShowtimeScreen(
                                     distanceKm = group.distanceKm,
                                     showtimes = group.showtimes,
                                     onShowtimeClick = { showtime ->
-                                        navController.navigate(
-                                            Screen.SeatSelection.createRoute(
-                                                showtimeId = showtime.showtimeId,
-                                                cinemaId = showtime.cinemaId,
-                                                movieTitle = movieTitle,
-                                                cinemaName = group.cinemaName,
-                                                startTime = showtime.startTime,
-                                                basePrice = showtime.price.toString()
+                                        if (DateTimeUtils.isShowtimeUpcoming(showtime.startTime, showtime.status)) {
+                                            navController.navigate(
+                                                Screen.SeatSelection.createRoute(
+                                                    showtimeId = showtime.showtimeId,
+                                                    cinemaId = showtime.cinemaId,
+                                                    movieTitle = movieTitle,
+                                                    cinemaName = group.cinemaName,
+                                                    startTime = showtime.startTime,
+                                                    basePrice = showtime.price.toString()
+                                                )
                                             )
-                                        )
+                                        } else {
+                                            viewModel.refreshUpcomingShowtimes()
+                                            coroutineScope.launch {
+                                                snackbarHostState.showSnackbar("Suất chiếu này đã bắt đầu, vui lòng chọn suất khác")
+                                            }
+                                        }
                                     }
                                 )
                             }

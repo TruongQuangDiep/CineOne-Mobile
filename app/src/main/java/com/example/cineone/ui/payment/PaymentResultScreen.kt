@@ -16,8 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +27,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
+import com.example.cineone.CineOneApp
+import com.example.cineone.core.common.Resource
+import com.example.cineone.core.util.DateTimeUtils
 import com.example.cineone.navigation.Screen
 import com.example.cineone.ui.theme.*
 import java.text.DecimalFormat
@@ -39,11 +41,49 @@ fun PaymentResultScreen(
     bookingId: Long,
     bookingCode: String,
     movieTitle: String,
-    amount: Long
+    amount: Long,
+    cinemaName: String = "",
+    roomName: String = "",
+    startTime: String = "",
+    seatNames: String = ""
 ) {
     val context = LocalContext.current
     val currencyFormatter = remember { DecimalFormat("#,### đ") }
     val displayCode = bookingCode.ifBlank { "CNE$bookingId" }
+    val savedSeatNames = remember {
+        context.getSharedPreferences("cineone_session", Context.MODE_PRIVATE)
+            .getString("selected_seat_names", "").orEmpty()
+    }
+    var resolvedMovieTitle by remember(movieTitle) { mutableStateOf(movieTitle) }
+    var resolvedCinemaName by remember(cinemaName) { mutableStateOf(cinemaName) }
+    var resolvedRoomName by remember(roomName) { mutableStateOf(roomName) }
+    var resolvedStartTime by remember(startTime) { mutableStateOf(startTime) }
+    var resolvedSeatNames by remember(seatNames, savedSeatNames) {
+        mutableStateOf(seatNames.ifBlank { savedSeatNames })
+    }
+
+    LaunchedEffect(displayCode) {
+        if (resolvedRoomName.isBlank() || resolvedCinemaName.isBlank() || resolvedStartTime.isBlank()) {
+            runCatching {
+                CineOneApp.instance.repositoryModule.ticketRepository.getMyTickets("UPCOMING").collect { res ->
+                    if (res is Resource.Success) {
+                        val matched = res.data.orEmpty().firstOrNull {
+                            it.ticketCode.equals(displayCode, ignoreCase = true)
+                        }
+                        if (matched != null) {
+                            if (resolvedMovieTitle.isBlank()) resolvedMovieTitle = matched.movieTitle
+                            if (resolvedCinemaName.isBlank()) resolvedCinemaName = matched.cinemaName
+                            if (resolvedRoomName.isBlank()) resolvedRoomName = matched.roomName
+                            if (resolvedStartTime.isBlank() && matched.showTime.isNotBlank() && matched.showDate.isNotBlank()) {
+                                resolvedStartTime = "${matched.showTime} - ${matched.showDate}"
+                            }
+                            if (resolvedSeatNames.isBlank()) resolvedSeatNames = matched.seatCodes
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     // Đọc email của tài khoản từ session
     val userEmail = remember {
@@ -130,7 +170,7 @@ fun PaymentResultScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = movieTitle.ifBlank { "Hộ Linh Tráng Sĩ" },
+                            text = resolvedMovieTitle.ifBlank { "Vé xem phim" },
                             color = CineTextWhite,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
@@ -143,17 +183,21 @@ fun PaymentResultScreen(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     // Các thông tin vé chi tiết
-                    TicketInfoRow(label = "Rạp", value = "CineOne Landmark 81")
+                    TicketInfoRow(label = "Rạp", value = resolvedCinemaName.ifBlank { "Đang cập nhật" })
                     Spacer(modifier = Modifier.height(10.dp))
-                    TicketInfoRow(label = "Phòng", value = "Cinema 3 (Standard)")
+                    TicketInfoRow(label = "Phòng", value = resolvedRoomName.ifBlank { "Đang cập nhật" })
                     Spacer(modifier = Modifier.height(10.dp))
-                    TicketInfoRow(label = "Suất chiếu", value = "20:00 - Hôm nay")
+                    TicketInfoRow(
+                        label = "Suất chiếu",
+                        value = DateTimeUtils.formatShowtimeDateTime(resolvedStartTime, fallback = "Đang cập nhật")
+                    )
                     Spacer(modifier = Modifier.height(10.dp))
-                    val savedSeatNames = remember {
-                        context.getSharedPreferences("cineone_session", Context.MODE_PRIVATE)
-                            .getString("selected_seat_names", "")?.takeIf { it.isNotBlank() } ?: "Ghế đã chọn"
-                    }
-                    TicketInfoRow(label = "Ghế", value = savedSeatNames, valueColor = CineRedPrimary, isBold = true)
+                    TicketInfoRow(
+                        label = "Ghế",
+                        value = resolvedSeatNames.ifBlank { "Ghế đã chọn" },
+                        valueColor = CineRedPrimary,
+                        isBold = true
+                    )
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Row(

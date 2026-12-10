@@ -1,6 +1,7 @@
 package com.example.cineone.data.repository
 
 import com.example.cineone.core.common.Resource
+import com.example.cineone.core.util.DateTimeUtils
 import com.example.cineone.core.util.TimeSlotFilter
 import com.example.cineone.data.dto.ApiResponseDto
 import com.example.cineone.data.dto.ai.AiSearchCriteriaResponseDto
@@ -33,6 +34,7 @@ import org.junit.Test
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.time.LocalDate
+import java.time.LocalDateTime
 
 class AiRepositorySearchCriteriaTest {
 
@@ -193,7 +195,8 @@ class AiRepositorySearchCriteriaTest {
             },
             movieRepository = FakeMovieRepository(listOf(sampleMovie)),
             cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
-            showtimeRepository = FakeShowtimeRepository(listOf(showtime1800, showtime2000))
+            showtimeRepository = FakeShowtimeRepository(listOf(showtime1800, showtime2000)),
+            nowProvider = { LocalDateTime.of(2026, 10, 29, 0, 0) }
         )
 
         val emissions = repo.askAssistant("Tìm phim kinh dị khoảng 20 giờ").toList()
@@ -221,7 +224,8 @@ class AiRepositorySearchCriteriaTest {
             aiApi = FakeAiApi { throw RuntimeException("Network error") },
             movieRepository = FakeMovieRepository(listOf(sampleMovie)),
             cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
-            showtimeRepository = FakeShowtimeRepository(listOf(showtime2000))
+            showtimeRepository = FakeShowtimeRepository(listOf(showtime2000)),
+            nowProvider = { LocalDate.now().atTime(10, 0) }
         )
 
         val emissions = repo.askAssistant("Tìm phim kinh dị buổi tối").toList()
@@ -290,7 +294,8 @@ class AiRepositorySearchCriteriaTest {
             },
             movieRepository = FakeMovieRepository(listOf(sampleMovie)),
             cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
-            showtimeRepository = fakeShowtimeRepoPositive
+            showtimeRepository = fakeShowtimeRepoPositive,
+            nowProvider = { LocalDateTime.of(2026, 10, 29, 0, 0) }
         )
 
         val positiveMsg = repoPositive.askAssistant("Tìm phim kinh dị từ 23:30 ngày 29/10 đến 00:30 ngày 30/10")
@@ -326,7 +331,8 @@ class AiRepositorySearchCriteriaTest {
             },
             movieRepository = FakeMovieRepository(listOf(sampleMovie)),
             cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
-            showtimeRepository = fakeShowtimeRepoNegative
+            showtimeRepository = fakeShowtimeRepoNegative,
+            nowProvider = { LocalDateTime.of(2026, 10, 29, 0, 0) }
         )
 
         val negativeMsg = repoNegative.askAssistant("Tìm phim kinh dị khoảng 00:00 ngày 30/10")
@@ -417,7 +423,8 @@ class AiRepositorySearchCriteriaTest {
             },
             movieRepository = FakeMovieRepository(listOf(sampleMovie)),
             cinemaRepository = fakeCinemaRepo,
-            showtimeRepository = fakeShowtimeRepo
+            showtimeRepository = fakeShowtimeRepo,
+            nowProvider = { LocalDateTime.of(2026, 10, 29, 0, 0) }
         )
 
         val assistantMsg = aiRepo.askAssistant("Tìm phim kinh dị khoảng 20 giờ ngày 29/10")
@@ -452,7 +459,8 @@ class AiRepositorySearchCriteriaTest {
         // 3. Khởi tạo ShowtimeViewModel với các tham số nhận từ route
         val showtimeViewModel = ShowtimeViewModel(
             getShowtimesUseCase = GetShowtimesUseCase(fakeShowtimeRepo),
-            getCinemasUseCase = GetCinemasUseCase(fakeCinemaRepo)
+            getCinemasUseCase = GetCinemasUseCase(fakeCinemaRepo),
+            nowProvider = { LocalDateTime.of(2026, 10, 29, 0, 0) }
         )
         val targetDate = showtimeViewModel.applyPreservedCriteria(
             initialDate = params["date"].orEmpty(),
@@ -485,7 +493,8 @@ class AiRepositorySearchCriteriaTest {
         val legacyParams = parseQueryParams(legacyRoute)
         val legacyVm = ShowtimeViewModel(
             getShowtimesUseCase = GetShowtimesUseCase(fakeShowtimeRepo),
-            getCinemasUseCase = GetCinemasUseCase(fakeCinemaRepo)
+            getCinemasUseCase = GetCinemasUseCase(fakeCinemaRepo),
+            nowProvider = { LocalDateTime.of(2026, 10, 29, 0, 0) }
         )
         val legacyDate = legacyVm.applyPreservedCriteria(
             initialDate = legacyParams["date"].orEmpty(),
@@ -496,5 +505,70 @@ class AiRepositorySearchCriteriaTest {
         val legacyIds = legacyVm.uiState.value.cinemaGroups.flatMap { it.showtimes }.map { it.showtimeId }
         assertTrue("Route cũ chỉ truyền SLOT_17_21 phải giữ suất 18:00", legacyIds.contains(301L))
         assertTrue("Route cũ chỉ truyền SLOT_17_21 phải giữ suất 20:00", legacyIds.contains(302L))
+    }
+
+    @Test
+    fun dateTimeUtilsIsShowtimeUpcomingBlocksExactStartTimePastAndNonOpenStatus() {
+        val now = LocalDateTime.of(2026, 12, 10, 21, 9, 0)
+
+        assertFalse(DateTimeUtils.isShowtimeUpcoming("2026-12-10T19:00:00", "OPEN", now))
+        assertFalse(DateTimeUtils.isShowtimeUpcoming("2026-12-10T21:09:00", "OPEN", now))
+        assertTrue(DateTimeUtils.isShowtimeUpcoming("2026-12-10T21:10:00", "OPEN", now))
+        assertFalse(DateTimeUtils.isShowtimeUpcoming("2026-12-10T22:00:00", "CLOSED", now))
+    }
+
+    @Test
+    fun showtimeViewModelHidesPastAndClosedShowtimes() = runBlocking {
+        val now = LocalDateTime.of(2026, 12, 10, 21, 9, 0)
+        val past1900 = buildShowtime(401L, "2026-12-10T19:00:00", "2026-12-10T21:08:00")
+        val exact2109 = buildShowtime(402L, "2026-12-10T21:09:00", "2026-12-10T23:17:00")
+        val closed2200 = buildShowtime(403L, "2026-12-10T22:00:00", "2026-12-11T00:08:00").copy(status = "CLOSED")
+        val future2130 = buildShowtime(404L, "2026-12-10T21:30:00", "2026-12-10T23:38:00")
+
+        val fakeShowtimeRepo = FakeShowtimeRepository(listOf(past1900, exact2109, closed2200, future2130))
+        val fakeCinemaRepo = FakeCinemaRepository(listOf(sampleCinema))
+
+        val vm = ShowtimeViewModel(
+            getShowtimesUseCase = GetShowtimesUseCase(fakeShowtimeRepo),
+            getCinemasUseCase = GetCinemasUseCase(fakeCinemaRepo),
+            nowProvider = { now }
+        )
+        vm.loadShowtimesInternal(movieId = sampleMovie.movieId, queryDate = "2026-12-10")
+
+        val visibleIds = vm.uiState.value.cinemaGroups.flatMap { it.showtimes }.map { it.showtimeId }
+        assertEquals(listOf(404L), visibleIds)
+    }
+
+    @Test
+    fun aiRepositoryHidesPastShowtimes() = runBlocking {
+        val now = LocalDateTime.of(2026, 12, 10, 21, 9, 0)
+        val past1900 = buildShowtime(501L, "2026-12-10T19:00:00", "2026-12-10T21:08:00")
+        val future2200 = buildShowtime(502L, "2026-12-10T22:00:00", "2026-12-11T00:08:00")
+
+        val repo = AiRepositoryImpl(
+            aiApi = FakeAiApi {
+                ApiResponseDto(
+                    status = 200,
+                    data = AiSearchCriteriaResponseDto(
+                        genre = "kinh dị",
+                        date = "2026-12-10",
+                        requiresClarification = false
+                    )
+                )
+            },
+            movieRepository = FakeMovieRepository(listOf(sampleMovie)),
+            cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
+            showtimeRepository = FakeShowtimeRepository(listOf(past1900, future2200)),
+            nowProvider = { now }
+        )
+
+        val msg = repo.askAssistant("Tìm phim kinh dị hôm nay")
+            .toList()
+            .filterIsInstance<Resource.Success<*>>()
+            .last().data as AiMessage
+
+        val matchedIds = msg.suggestedMovies.flatMap { it.matchedCinemas }.flatMap { it.showtimes }.map { it.showtimeId }
+        assertFalse(matchedIds.contains(501L))
+        assertTrue(matchedIds.contains(502L))
     }
 }

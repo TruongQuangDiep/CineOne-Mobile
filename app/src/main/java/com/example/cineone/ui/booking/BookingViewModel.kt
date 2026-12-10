@@ -43,7 +43,26 @@ data class BookingUiState(
 
 class BookingViewModel(
     private val bookingRepository: BookingRepository,
-    private val voucherRepository: VoucherRepository
+    private val voucherRepository: VoucherRepository,
+    private val savedVoucherCodeProvider: () -> String? = {
+        CineOneApp.instance
+            .getSharedPreferences("cineone_session", Context.MODE_PRIVATE)
+            .getString("selected_voucher_code", null)
+    },
+    private val clearSavedVoucherCode: () -> Unit = {
+        CineOneApp.instance
+            .getSharedPreferences("cineone_session", Context.MODE_PRIVATE)
+            .edit()
+            .remove("selected_voucher_code")
+            .apply()
+    },
+    private val selectedSeatIdsProvider: () -> List<Long> = {
+        val seatIdsString = CineOneApp.instance
+            .getSharedPreferences("cineone_session", Context.MODE_PRIVATE)
+            .getString("selected_seat_ids", "") ?: ""
+        seatIdsString.split(",")
+            .mapNotNull { it.trim().toLongOrNull() }
+    }
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BookingUiState())
@@ -74,19 +93,13 @@ class BookingViewModel(
         loadVouchers()
 
         // Tự động nạp mã voucher nếu trước đó người dùng đã bấm "Sử dụng" từ Ví Voucher
-        val savedVoucher = CineOneApp.instance
-            .getSharedPreferences("cineone_session", Context.MODE_PRIVATE)
-            .getString("selected_voucher_code", null)
+        val savedVoucher = savedVoucherCodeProvider()
 
         if (!savedVoucher.isNullOrBlank()) {
             _uiState.value = _uiState.value.copy(voucherCodeInput = savedVoucher)
             applyVoucher(savedVoucher)
             // Xóa mã tạm sau khi đã tự động điền để không áp dụng cho các lần sau
-            CineOneApp.instance
-                .getSharedPreferences("cineone_session", Context.MODE_PRIVATE)
-                .edit()
-                .remove("selected_voucher_code")
-                .apply()
+            clearSavedVoucherCode()
         }
     }
 
@@ -154,11 +167,7 @@ class BookingViewModel(
 
     fun confirmBooking(onSuccess: (Booking) -> Unit) {
         val state = _uiState.value
-        val context = CineOneApp.instance
-        val seatIdsString = context.getSharedPreferences("cineone_session", Context.MODE_PRIVATE)
-            .getString("selected_seat_ids", "") ?: ""
-        val realSeatIds = seatIdsString.split(",")
-            .mapNotNull { it.trim().toLongOrNull() }
+        val realSeatIds = selectedSeatIdsProvider()
 
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)

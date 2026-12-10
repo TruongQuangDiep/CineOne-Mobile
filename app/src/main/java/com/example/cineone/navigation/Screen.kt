@@ -161,22 +161,29 @@ sealed class Screen(val route: String) {
             "&foodCart=${encodeParam(foodCart.entries.joinToString(",") { "${it.key}:${it.value}" })}"
     }
 
-    object Payment : Screen("payment/{bookingId}?bookingCode={bookingCode}&amount={amount}&movieTitle={movieTitle}") {
+    object Payment : Screen("payment/{bookingId}?bookingCode={bookingCode}&amount={amount}&movieTitle={movieTitle}&cinemaName={cinemaName}&startTime={startTime}&seatNames={seatNames}") {
         fun createRoute(
             bookingId: Long,
             bookingCode: String = "",
             amount: Long = 0L,
-            movieTitle: String = ""
-        ) = "payment/$bookingId?bookingCode=${encodeParam(bookingCode)}&amount=$amount&movieTitle=${encodeParam(movieTitle)}"
+            movieTitle: String = "",
+            cinemaName: String = "",
+            startTime: String = "",
+            seatNames: String = ""
+        ) = "payment/$bookingId?bookingCode=${encodeParam(bookingCode)}&amount=$amount&movieTitle=${encodeParam(movieTitle)}&cinemaName=${encodeParam(cinemaName)}&startTime=${encodeParam(startTime)}&seatNames=${encodeParam(seatNames)}"
     }
 
-    object PaymentResult : Screen("payment_result/{bookingId}?bookingCode={bookingCode}&movieTitle={movieTitle}&amount={amount}") {
+    object PaymentResult : Screen("payment_result/{bookingId}?bookingCode={bookingCode}&movieTitle={movieTitle}&amount={amount}&cinemaName={cinemaName}&roomName={roomName}&startTime={startTime}&seatNames={seatNames}") {
         fun createRoute(
             bookingId: Long,
             bookingCode: String = "",
             movieTitle: String = "",
-            amount: Long = 0L
-        ) = "payment_result/$bookingId?bookingCode=${encodeParam(bookingCode)}&movieTitle=${encodeParam(movieTitle)}&amount=$amount"
+            amount: Long = 0L,
+            cinemaName: String = "",
+            roomName: String = "",
+            startTime: String = "",
+            seatNames: String = ""
+        ) = "payment_result/$bookingId?bookingCode=${encodeParam(bookingCode)}&movieTitle=${encodeParam(movieTitle)}&amount=$amount&cinemaName=${encodeParam(cinemaName)}&roomName=${encodeParam(roomName)}&startTime=${encodeParam(startTime)}&seatNames=${encodeParam(seatNames)}"
     }
 
     object TicketList : Screen("ticket_list")

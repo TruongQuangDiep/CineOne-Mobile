@@ -1,6 +1,7 @@
 package com.example.cineone.data.repository
 
 import com.example.cineone.core.common.Resource
+import com.example.cineone.core.util.DateTimeUtils
 import com.example.cineone.data.mapper.toDomain
 import com.example.cineone.data.remote.showtime.ShowtimeApi
 import com.example.cineone.domain.model.Showtime
@@ -21,7 +22,7 @@ class ShowtimeRepositoryImpl(private val showtimeApi: ShowtimeApi) : ShowtimeRep
         val now = System.currentTimeMillis()
         val cached = showtimeMemoryCache[cacheKey]
         if (cached != null && (now - cached.first) < CACHE_TTL_MS) {
-            emit(Resource.Success(cached.second))
+            emit(Resource.Success(cached.second.filter { DateTimeUtils.isShowtimeUpcoming(it.startTime, it.status) }))
             return@flow
         }
 
@@ -36,7 +37,7 @@ class ShowtimeRepositoryImpl(private val showtimeApi: ShowtimeApi) : ShowtimeRep
             if (response.isSuccess && response.data != null) {
                 val mapped = response.data.map { it.toDomain() }
                 showtimeMemoryCache[cacheKey] = System.currentTimeMillis() to mapped
-                emit(Resource.Success(mapped))
+                emit(Resource.Success(mapped.filter { DateTimeUtils.isShowtimeUpcoming(it.startTime, it.status) }))
             } else {
                 emit(Resource.Error(response.message ?: "Không lấy được danh sách suất chiếu"))
             }

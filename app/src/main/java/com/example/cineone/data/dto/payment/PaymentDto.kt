@@ -18,5 +18,10 @@ data class PaymentStatusDto(
     val bookingCode: String = "",
     val bookingStatus: String = "",
     val isPaid: Boolean = false,
-    val status: String = ""
+    val status: String = "",
+    val movieTitle: String = "",
+    val cinemaName: String = "",
+    val roomName: String = "",
+    val showtimeStart: String = "",
+    val seatCodes: String = ""
 )

@@ -44,7 +44,10 @@ data class NotificationUiState(
 }
 
 class NotificationViewModel(
-    private val notificationRepository: NotificationRepository
+    private val notificationRepository: NotificationRepository,
+    private val isLoggedInProvider: () -> Boolean = {
+        CineOneApp.instance.networkModule.sessionManager.isLoggedIn()
+    }
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(NotificationUiState())
@@ -60,7 +63,7 @@ class NotificationViewModel(
     }
 
     fun loadNotifications() {
-        val isLoggedIn = CineOneApp.instance.networkModule.sessionManager.isLoggedIn()
+        val isLoggedIn = isLoggedInProvider()
         if (!isLoggedIn) {
             NotificationEventBus.updateUnreadCount(0)
             _uiState.update {

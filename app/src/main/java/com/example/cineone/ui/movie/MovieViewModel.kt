@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.cineone.CineOneApp
 import com.example.cineone.core.common.Resource
+import com.example.cineone.core.util.DateTimeUtils
 import com.example.cineone.core.util.ExactTimeRangeFilter
 import com.example.cineone.core.util.LocationFilterMode
 import com.example.cineone.core.util.LocationUtils
@@ -38,6 +39,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 enum class SearchCategoryTab(val label: String) {
@@ -140,7 +142,8 @@ class MovieViewModel(
     private val getShowtimesUseCase: GetShowtimesUseCase? = null,
     private val authRepository: AuthRepository? = null,
     private val reviewRepository: ReviewRepository? = null,
-    private val aiApi: AiApi? = null
+    private val aiApi: AiApi? = null,
+    private val nowProvider: () -> LocalDateTime = { DateTimeUtils.nowVietnam() }
 ) : ViewModel() {
 
     private val _detailUiState = MutableStateFlow(MovieDetailUiState())
@@ -610,7 +613,11 @@ class MovieViewModel(
         val showtimesUseCase = getShowtimesUseCase ?: return
         showtimesLoadJob?.cancel()
         showtimesLoadJob = viewModelScope.launch {
-            _searchUiState.value = _searchUiState.copyWithLoading(true)
+            _searchUiState.value = _searchUiState.value.copy(
+                isShowtimesLoading = true,
+                rawShowtimesForDate = emptyList(),
+                dateMovieGroups = emptyList()
+            )
             val allShowtimes = mutableListOf<Showtime>()
             val targetDates = _searchUiState.value.exactTimeRange?.relevantDates(dateStr) ?: listOf(dateStr)
             for (queryDate in targetDates) {
@@ -639,9 +646,15 @@ class MovieViewModel(
                 }
             }
             _searchUiState.value = _searchUiState.value.copy(
-                isShowtimesLoading = false
+                isShowtimesLoading = false,
+                rawShowtimesForDate = allShowtimes.distinctBy { it.showtimeId }
             )
+            recomputeSearchResults()
         }
+    }
+
+    fun refreshUpcomingSearchShowtimes() {
+        recomputeSearchResults()
     }
 
     private fun MutableStateFlow<MovieSearchUiState>.copyWithLoading(loading: Boolean): MovieSearchUiState {
@@ -992,7 +1005,22 @@ class MovieViewModel(
         val allCinemaMap = state.allCinemas.associateBy { it.cinemaId }
         val movieMap = state.allMovies.associateBy { it.movieId }
 
+        val now = nowProvider()
+        val allowedDates = if (state.selectedDate.isNotBlank()) {
+            state.exactTimeRange?.relevantDates(state.selectedDate) ?: listOf(state.selectedDate)
+        } else {
+            emptyList()
+        }
         val matchingShowtimes = state.rawShowtimesForDate.filter { st ->
+            if (!DateTimeUtils.isShowtimeUpcoming(st.startTime, st.status, now)) {
+                return@filter false
+            }
+            if (allowedDates.isNotEmpty() && st.startTime.length >= 10) {
+                val showtimeDate = st.startTime.substring(0, 10)
+                if (!allowedDates.contains(showtimeDate)) {
+                    return@filter false
+                }
+            }
             val exactRange = state.exactTimeRange
             val slotMatch = if (exactRange != null && exactRange.hasBounds()) {
                 exactRange.matches(st.startTime, state.selectedDate)
