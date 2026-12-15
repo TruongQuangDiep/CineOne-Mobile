@@ -60,6 +60,11 @@ class AiRepositoryImpl(
         try {
             val normalized = LocationUtils.normalizeSearchText(cleanQuery)
 
+            if (AssistantIntentGuard.isAbusive(cleanQuery)) {
+                emit(Resource.Success(unsupportedRequestMessage()))
+                return@flow
+            }
+
             // 1. Nếu là câu trả lời làm rõ khung giờ hoặc bộ lọc từ lượt hội thoại trước
             val isClarificationReply = previousCriteria?.requiresClarification == true &&
                 isTimeOrFilterClarificationReply(normalized)
@@ -102,6 +107,19 @@ class AiRepositoryImpl(
                 )
             )
         }
+    }
+
+    private fun unsupportedRequestMessage(): AiMessage {
+        return AiMessage(
+            id = UUID.randomUUID().toString(),
+            sender = AiSender.ASSISTANT,
+            content = "Mình hỗ trợ tìm phim, rạp, suất chiếu, " +
+                "hỏi đáp về CineOne và tóm tắt đánh giá phim. " +
+                "Bạn có thể nhập: “Tìm phim hài tối mai ở CGV”, " +
+                "hoặc cho mình biết rõ nhu cầu bạn muốn tìm nhé.",
+            timestamp = currentTimeFormatted(),
+            intentType = AiIntentType.GREETING_HELP
+        )
     }
 
     private suspend fun handleFaqIntent(question: String): AiMessage {
@@ -236,6 +254,19 @@ class AiRepositoryImpl(
             cinemas = cinemas,
             previousCriteria = previousCriteria
         )
+
+        val allowsSearch = AssistantIntentGuard.allowsSearch(
+            query = rawQuery,
+            extracted = localExtracted,
+            hasContext = previousCriteria?.hasAnyFilter() == true ||
+                previousCriteria?.requiresClarification == true,
+            awaitingTimeClarification =
+                previousCriteria?.requiresClarification == true
+        )
+
+        if (!allowsSearch) {
+            return unsupportedRequestMessage()
+        }
 
         val remoteExtracted = runCatching {
             val resp = aiApi.extractSearchCriteria(rawQuery)
