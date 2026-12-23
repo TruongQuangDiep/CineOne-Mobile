@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -24,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -68,7 +70,15 @@ fun BookingScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(uiState.errorMessage) {
         uiState.errorMessage?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
+            if (uiState.requiresPhoneVerification) {
+                sessionManager.invalidatePhoneVerification()
+                isOtpSent = false
+                verifyOtpCode = ""
+                phoneError = msg
+                showPhoneVerificationDialog = true
+            } else {
+                snackbarHostState.showSnackbar(msg)
+            }
             viewModel.clearError()
         }
     }
@@ -570,7 +580,13 @@ fun BookingScreen(
                     } else {
                         OutlinedTextField(
                             value = verifyOtpCode,
-                            onValueChange = { if (it.length <= 6) verifyOtpCode = it; phoneError = null },
+                            onValueChange = { value ->
+                                if (value.length <= 6 && value.all { it in '0'..'9' }) {
+                                    verifyOtpCode = value
+                                    phoneError = null
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             placeholder = { Text("Nhập 6 số OTP...", color = CineTextMuted, fontSize = 14.sp) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
@@ -616,15 +632,15 @@ fun BookingScreen(
                                 }
                             }
                         } else {
-                            if (verifyOtpCode.trim().length < 4) {
-                                phoneError = "Vui lòng nhập mã OTP"
+                            if (!isValidPhoneOtp(verifyOtpCode)) {
+                                phoneError = "Vui lòng nhập mã OTP gồm 6 chữ số."
                                 return@Button
                             }
                             isVerifyingPhone = true
                             phoneError = null
                             val currentEmail = sessionManager.fetchUserEmail().orEmpty()
                             coroutineScope.launch {
-                                authRepo.verifyPhoneOtp(verifyPhoneNumber.trim(), verifyOtpCode.trim(), currentEmail).collect { res ->
+                                authRepo.verifyPhoneOtp(verifyPhoneNumber.trim(), verifyOtpCode, currentEmail).collect { res ->
                                     isVerifyingPhone = false
                                     when (res) {
                                         is com.example.cineone.core.common.Resource.Success -> {

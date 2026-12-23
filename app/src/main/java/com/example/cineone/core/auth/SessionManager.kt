@@ -115,6 +115,10 @@ class SessionManager(context: Context) {
     }
 
     fun isPhoneVerified(): Boolean = prefs.getBoolean(KEY_USER_PHONE_VERIFIED, false)
+    fun invalidatePhoneVerification() {
+        prefs.edit().putBoolean(KEY_USER_PHONE_VERIFIED, false).apply()
+    }
+
     fun setPhoneVerified(phone: String, verified: Boolean = true) {
         prefs.edit().apply {
             putString(KEY_USER_PHONE, phone)

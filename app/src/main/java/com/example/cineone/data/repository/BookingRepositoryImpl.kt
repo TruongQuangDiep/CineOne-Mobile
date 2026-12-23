@@ -36,7 +36,7 @@ class BookingRepositoryImpl(private val bookingApi: BookingApi) : BookingReposit
             if (response.isSuccess && response.data != null) {
                 emit(Resource.Success(response.data.toDomain()))
             } else {
-                emit(Resource.Error(response.message ?: "Đặt vé thất bại"))
+                emit(response.toError("Đặt vé thất bại"))
             }
         } catch (e: Exception) {
             emit(Resource.Error(e.localizedMessage ?: "Lỗi hệ thống đặt vé"))
