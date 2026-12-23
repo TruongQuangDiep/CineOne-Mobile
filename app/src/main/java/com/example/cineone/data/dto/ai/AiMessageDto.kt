@@ -80,7 +80,13 @@ data class AiSearchCriteriaResponseDto(
     @SerialName("clarificationQuestion")
     val clarificationQuestion: String? = null,
     @SerialName("confidence")
-    val confidence: Double? = null
+    val confidence: Double? = null,
+    @SerialName("usePreviousMovie")
+    val usePreviousMovie: Boolean = false,
+    @SerialName("anyDate")
+    val anyDate: Boolean = false,
+    @SerialName("intent")
+    val intent: String? = null
 )
 
 @Serializable

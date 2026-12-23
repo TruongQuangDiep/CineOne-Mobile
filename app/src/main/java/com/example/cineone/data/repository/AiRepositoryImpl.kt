@@ -5,6 +5,8 @@ import com.example.cineone.core.util.DateTimeUtils
 import com.example.cineone.core.util.LocationFilterMode
 import com.example.cineone.core.util.LocationUtils
 import com.example.cineone.core.util.TimeSlotFilter
+import com.example.cineone.data.dto.ApiResponseDto
+import com.example.cineone.data.dto.ai.AiSearchCriteriaResponseDto
 import com.example.cineone.data.mapper.AiMessageMapper
 import com.example.cineone.data.remote.ai.AiApi
 import com.example.cineone.domain.model.AiClarificationOption
@@ -12,6 +14,7 @@ import com.example.cineone.domain.model.AiExtractedCriteria
 import com.example.cineone.domain.model.AiIntentType
 import com.example.cineone.domain.model.AiMatchedCinemaShowtime
 import com.example.cineone.domain.model.AiMessage
+import com.example.cineone.domain.model.AiRemoteIntent
 import com.example.cineone.domain.model.AiSender
 import com.example.cineone.domain.model.AiSuggestedMovieCard
 import com.example.cineone.domain.model.Cinema
@@ -65,7 +68,7 @@ class AiRepositoryImpl(
                 return@flow
             }
 
-            // 1. Nếu là câu trả lời làm rõ khung giờ hoặc bộ lọc từ lượt hội thoại trước
+            // 1. Fast-path FAQ: Nếu là câu trả lời làm rõ khung giờ hoặc bộ lọc từ lượt hội thoại trước thì không đẩy sang FAQ
             val isClarificationReply = previousCriteria?.requiresClarification == true &&
                 isTimeOrFilterClarificationReply(normalized)
 
@@ -75,22 +78,203 @@ class AiRepositoryImpl(
                 return@flow
             }
 
-            // 2. Tải danh sách phim và rạp thực tế từ Repository/Cache
+            // 2. Fast-path Review: Câu hỏi review rõ ràng được ưu tiên xử lý trực tiếp để nhanh và tiết kiệm quota.
             val movies = loadAvailableMovies()
-            val cinemas = loadAvailableCinemas()
+            var prefetchedRemoteResponse: ApiResponseDto<AiSearchCriteriaResponseDto>? = null
+            val fastReviewTitles = AssistantIntentGuard.reviewTitleCandidates(cleanQuery)
+            if (fastReviewTitles != null) {
+                val reviewMessage = handleReviewSummaryIntent(
+                    reviewTitles = fastReviewTitles,
+                    movies = movies,
+                    previousCriteria = previousCriteria,
+                    usePreviousMovie = fastReviewTitles.last().isBlank()
+                )
+                val resolvedOrAmbiguous = reviewMessage.intentType == AiIntentType.REVIEW_SUMMARY ||
+                    fastReviewTitles.last().isBlank() ||
+                    reviewMessage.content.startsWith("Có nhiều phim khớp")
+                if (resolvedOrAmbiguous) {
+                    emit(Resource.Success(reviewMessage))
+                    return@flow
+                }
 
-            if (!isClarificationReply && isReviewSummaryIntent(normalized)) {
-                val reviewMessage = handleReviewSummaryIntent(cleanQuery, normalized, movies, previousCriteria)
-                emit(Resource.Success(reviewMessage))
+                // Nếu regex local bóc dính câu hội thoại dài chưa khớp phim nào, hỏi Gemini để bóc tên phim chuẩn hoặc đổi sang FAQ/SEARCH.
+                val remoteFallbackResponse = runCatching { aiApi.extractSearchCriteria(cleanQuery) }
+                    .getOrNull()
+
+                if (remoteFallbackResponse != null && !remoteFallbackResponse.isSuccess &&
+                    remoteFallbackResponse.status == 400 &&
+                    remoteFallbackResponse.message?.contains("thông tin cá nhân", ignoreCase = true) == true
+                ) {
+                    emit(
+                        Resource.Success(
+                            AiMessage(
+                                id = UUID.randomUUID().toString(),
+                                sender = AiSender.ASSISTANT,
+                                content = remoteFallbackResponse.message,
+                                timestamp = currentTimeFormatted(),
+                                intentType = AiIntentType.GREETING_HELP
+                            )
+                        )
+                    )
+                    return@flow
+                }
+
+                val remoteFallback = remoteFallbackResponse
+                    ?.takeIf { it.isSuccess && it.data != null }
+                    ?.data
+                    ?.let(AiMessageMapper::mapSearchCriteria)
+
+                when (remoteFallback?.remoteIntent) {
+                    AiRemoteIntent.FAQ_POLICY -> {
+                        if (!isClarificationReply) {
+                            emit(Resource.Success(handleFaqIntent(cleanQuery)))
+                            return@flow
+                        }
+                    }
+                    AiRemoteIntent.REVIEW_SUMMARY -> {
+                        val refinedMessage = when {
+                            remoteFallback.usePreviousMovie -> handleReviewSummaryIntent(
+                                reviewTitles = listOf(""),
+                                movies = movies,
+                                previousCriteria = previousCriteria,
+                                usePreviousMovie = true
+                            )
+                            !remoteFallback.movieTitle.isNullOrBlank() -> handleReviewSummaryIntent(
+                                reviewTitles = AssistantIntentGuard.cleanReviewTitleCandidates(remoteFallback.movieTitle),
+                                movies = movies,
+                                previousCriteria = previousCriteria,
+                                usePreviousMovie = false
+                            )
+                            else -> reviewMessage
+                        }
+                        emit(Resource.Success(refinedMessage))
+                        return@flow
+                    }
+                    AiRemoteIntent.SEARCH -> {
+                        prefetchedRemoteResponse = remoteFallbackResponse
+                    }
+                    else -> {
+                        emit(Resource.Success(reviewMessage))
+                        return@flow
+                    }
+                }
+            }
+
+            // 3. AI-First Router: gọi Gemini phân loại intent + trích xuất tiêu chí; regex local chỉ dùng làm fallback.
+            val cinemas = loadAvailableCinemas()
+            val localExtracted = extractCriteriaLocally(
+                rawQuery = cleanQuery,
+                normalizedQuery = normalized,
+                movies = movies,
+                cinemas = cinemas,
+                previousCriteria = previousCriteria
+            )
+
+            val remoteResponse = prefetchedRemoteResponse ?: runCatching {
+                aiApi.extractSearchCriteria(cleanQuery)
+            }.getOrNull()
+
+            if (remoteResponse != null && !remoteResponse.isSuccess && remoteResponse.status == 400 &&
+                remoteResponse.message?.contains("thông tin cá nhân", ignoreCase = true) == true
+            ) {
+                emit(
+                    Resource.Success(
+                        AiMessage(
+                            id = UUID.randomUUID().toString(),
+                            sender = AiSender.ASSISTANT,
+                            content = remoteResponse.message,
+                            timestamp = currentTimeFormatted(),
+                            intentType = AiIntentType.GREETING_HELP
+                        )
+                    )
+                )
                 return@flow
             }
 
-            // 3. Xử lý tìm kiếm ngôn ngữ tự nhiên (Phim / Suất chiếu / Rạp)
+            val remoteExtracted = if (remoteResponse?.isSuccess == true && remoteResponse.data != null) {
+                AiMessageMapper.mapSearchCriteria(remoteResponse.data)
+            } else {
+                null
+            }
+
+            val hasContext = previousCriteria?.hasAnyFilter() == true ||
+                previousCriteria?.requiresClarification == true
+            val awaitingTime = previousCriteria?.requiresClarification == true
+
+            if (remoteExtracted != null) {
+                when (remoteExtracted.remoteIntent) {
+                    AiRemoteIntent.FAQ_POLICY -> {
+                        if (!isClarificationReply) {
+                            emit(Resource.Success(handleFaqIntent(cleanQuery)))
+                            return@flow
+                        }
+                    }
+                    AiRemoteIntent.REVIEW_SUMMARY -> {
+                        val titles = when {
+                            remoteExtracted.usePreviousMovie -> listOf("")
+                            !remoteExtracted.movieTitle.isNullOrBlank() ->
+                                AssistantIntentGuard.cleanReviewTitleCandidates(remoteExtracted.movieTitle)
+                            else -> listOf("")
+                        }
+                        emit(
+                            Resource.Success(
+                                handleReviewSummaryIntent(
+                                    reviewTitles = titles,
+                                    movies = movies,
+                                    previousCriteria = previousCriteria,
+                                    usePreviousMovie = remoteExtracted.usePreviousMovie
+                                )
+                            )
+                        )
+                        return@flow
+                    }
+                    AiRemoteIntent.UNSUPPORTED -> {
+                        if (!isClarificationReply &&
+                            !(previousCriteria != null && isExplicitFilterClearCommand(normalized))
+                        ) {
+                            emit(Resource.Success(unsupportedRequestMessage()))
+                            return@flow
+                        }
+                    }
+                    AiRemoteIntent.SEARCH, null -> {
+                        if (remoteExtracted.remoteIntent == null &&
+                            !remoteExtracted.hasAnyFilter() &&
+                            !remoteExtracted.requiresClarification
+                        ) {
+                            val allowsSearch = AssistantIntentGuard.allowsSearch(
+                                query = cleanQuery,
+                                extracted = localExtracted,
+                                hasContext = hasContext,
+                                awaitingTimeClarification = awaitingTime
+                            )
+                            if (!allowsSearch) {
+                                emit(Resource.Success(unsupportedRequestMessage()))
+                                return@flow
+                            }
+                        }
+                    }
+                }
+            } else {
+                val allowsSearch = AssistantIntentGuard.allowsSearch(
+                    query = cleanQuery,
+                    extracted = localExtracted,
+                    hasContext = hasContext,
+                    awaitingTimeClarification = awaitingTime
+                )
+                if (!allowsSearch) {
+                    emit(Resource.Success(unsupportedRequestMessage()))
+                    return@flow
+                }
+            }
+
+            // 4. Xử lý tìm kiếm ngôn ngữ tự nhiên (Phim / Suất chiếu / Rạp)
             val searchMessage = handleNaturalLanguageSearch(
                 rawQuery = cleanQuery,
                 normalizedQuery = normalized,
                 movies = movies,
                 cinemas = cinemas,
+                localExtracted = localExtracted,
+                remoteExtracted = remoteExtracted,
                 previousCriteria = previousCriteria,
                 currentLat = currentLat,
                 currentLon = currentLon,
@@ -147,32 +331,51 @@ class AiRepositoryImpl(
     }
 
     private suspend fun handleReviewSummaryIntent(
-        rawQuery: String,
-        normalizedQuery: String,
+        reviewTitles: List<String>,
         movies: List<Movie>,
-        previousCriteria: AiExtractedCriteria?
+        previousCriteria: AiExtractedCriteria?,
+        usePreviousMovie: Boolean = true
     ): AiMessage {
-        var matchedMovie = findMovieInQuery(normalizedQuery, movies)
+        val titles = when {
+            reviewTitles.last().isBlank() && usePreviousMovie -> listOf(previousCriteria?.movieTitle.orEmpty())
+            reviewTitles.last().isBlank() -> listOf("")
+            else -> reviewTitles
+        }
 
-        if (matchedMovie == null) {
-            val candidateTitle = extractCandidateMovieTitleFromReviewQuery(rawQuery)
-            if (candidateTitle.isNotBlank()) {
-                val queriedMovies = searchMoviesByKeyword(candidateTitle)
-                matchedMovie = queriedMovies.firstOrNull()
+        // Chỉ tra cứu một lần bằng phần tên chung. Cache có thể thiếu các phần phim khác.
+        val keyword = titles.last()
+        val fullKey = LocationUtils.normalizeSearchText(titles.first())
+        val catalog = when {
+            keyword.isBlank() -> emptyList()
+            movies.any { LocationUtils.normalizeSearchText(it.title) == fullKey } -> movies
+            else -> (movies + searchMoviesByKeyword(keyword)).distinctBy { it.movieId }
+        }
+        val byTitle = catalog.groupBy { LocationUtils.normalizeSearchText(it.title) }
+        val candidateTitle = titles.firstOrNull { title ->
+            val tKey = LocationUtils.normalizeSearchText(title)
+            tKey.isNotBlank() && (
+                byTitle.containsKey(tKey) ||
+                    byTitle.keys.any { containsWholeTitleWords(it, tKey) } ||
+                    (tKey.length >= 4 && byTitle.keys.any { it.contains(tKey) })
+                )
+        } ?: keyword
+        val key = LocationUtils.normalizeSearchText(candidateTitle)
+        val matches = when {
+            key.isBlank() -> emptyList()
+            byTitle.containsKey(key) -> byTitle.getValue(key)
+            else -> {
+                val wholeWordMatches = byTitle.filterKeys { containsWholeTitleWords(it, key) }.values.flatten()
+                if (wholeWordMatches.isNotEmpty() || key.length < 4) {
+                    wholeWordMatches
+                } else {
+                    byTitle.filterKeys { it.contains(key) }.values.flatten()
+                }
             }
         }
 
-        if (matchedMovie == null && !previousCriteria?.movieTitle.isNullOrBlank()) {
-            val prevNorm = LocationUtils.normalizeSearchText(previousCriteria?.movieTitle.orEmpty())
-            matchedMovie = movies.firstOrNull { m ->
-                val titleNorm = LocationUtils.normalizeSearchText(m.title)
-                titleNorm.contains(prevNorm) || prevNorm.contains(titleNorm)
-            }
-        }
-
+        val matchedMovie = matches.singleOrNull()
         if (matchedMovie == null) {
-            val candidateTitle = extractCandidateMovieTitleFromReviewQuery(rawQuery)
-            val topMovies = movies
+            val topMovies = matches.ifEmpty { movies }
                 .sortedWith(compareByDescending<Movie> { it.status == "NOW_SHOWING" }.thenByDescending { it.rating })
                 .take(4)
 
@@ -183,15 +386,10 @@ class AiRepositoryImpl(
                 )
             }
 
-            val explanation = if (candidateTitle.isNotBlank()) {
-                "Hiện tại phim \"$candidateTitle\" chưa có trong danh mục phim đang phục vụ trên hệ thống CineOne. " +
-                    if (options.isNotEmpty()) {
-                        "Bạn có thể chọn một trong các bộ phim đang có trên hệ thống dưới đây để xem tóm tắt đánh giá từ khán giả:"
-                    } else {
-                        "Vui lòng thử lại với tên một bộ phim khác đang chiếu."
-                    }
-            } else {
-                "Bạn muốn xem tóm tắt review cho bộ phim nào? Hãy chọn một bộ phim đang có trên hệ thống dưới đây:"
+            val explanation = when {
+                matches.size > 1 -> "Có nhiều phim khớp với “$candidateTitle”. Bạn muốn xem tóm tắt đánh giá của phim nào?"
+                candidateTitle.isBlank() -> "Bạn muốn xem tóm tắt đánh giá của phim nào?"
+                else -> "Mình chưa tìm thấy phim “$candidateTitle”. Bạn có thể kiểm tra tên phim hoặc chọn phim khác để xem đánh giá."
             }
 
             return AiMessage(
@@ -207,11 +405,20 @@ class AiRepositoryImpl(
         val response = aiApi.getMovieReviewSummary(matchedMovie.movieId)
         if (response.isSuccess && response.data != null) {
             val summaryModel = AiMessageMapper.mapReviewSummary(response.data, matchedMovie)
-            val criteriaForMovie = AiExtractedCriteria(
-                movieTitle = matchedMovie.title,
-                date = LocalDate.now().toString(),
-                dateLabel = "Hôm nay"
-            )
+            val criteriaForMovie = if (
+                previousCriteria != null &&
+                !previousCriteria.movieTitle.isNullOrBlank() &&
+                LocationUtils.normalizeSearchText(previousCriteria.movieTitle) ==
+                LocationUtils.normalizeSearchText(matchedMovie.title)
+            ) {
+                previousCriteria.copy(
+                    movieTitle = matchedMovie.title,
+                    requiresClarification = false,
+                    clarificationQuestion = null
+                )
+            } else {
+                AiExtractedCriteria(movieTitle = matchedMovie.title)
+            }
             val suggestedCard = AiSuggestedMovieCard(
                 movie = matchedMovie,
                 matchedCinemas = emptyList(),
@@ -235,11 +442,30 @@ class AiRepositoryImpl(
         }
     }
 
+    private fun containsWholeTitleWords(haystackNorm: String, needleNorm: String): Boolean {
+        val cleanHaystack = haystackNorm.replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+        val cleanNeedle = needleNorm.replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+        if (cleanNeedle.isBlank()) return false
+        return Regex("""\b${Regex.escape(cleanNeedle)}\b""").containsMatchIn(cleanHaystack)
+    }
+
+    private fun matchesMovieTitleNorm(titleNorm: String, targetNorm: String): Boolean {
+        if (titleNorm.isBlank() || targetNorm.isBlank()) return false
+        if (titleNorm == targetNorm) return true
+        if (containsWholeTitleWords(titleNorm, targetNorm) || containsWholeTitleWords(targetNorm, titleNorm)) {
+            return true
+        }
+        return (targetNorm.length >= 4 && titleNorm.contains(targetNorm)) ||
+            (titleNorm.length >= 4 && targetNorm.contains(titleNorm))
+    }
+
     private suspend fun handleNaturalLanguageSearch(
         rawQuery: String,
         normalizedQuery: String,
         movies: List<Movie>,
         cinemas: List<Cinema>,
+        localExtracted: AiExtractedCriteria,
+        remoteExtracted: AiExtractedCriteria?,
         previousCriteria: AiExtractedCriteria?,
         currentLat: Double?,
         currentLon: Double?,
@@ -247,40 +473,33 @@ class AiRepositoryImpl(
         homeLon: Double?,
         homeAddress: String
     ): AiMessage {
-        val localExtracted = extractCriteriaLocally(
-            rawQuery = rawQuery,
-            normalizedQuery = normalizedQuery,
+        var mergedCriteria = groundCriteriaWithCatalog(
+            criteria = mergeRemoteAndLocalCriteria(
+                remoteExtracted = remoteExtracted,
+                localExtracted = localExtracted
+            ),
             movies = movies,
-            cinemas = cinemas,
-            previousCriteria = previousCriteria
+            cinemas = cinemas
         )
 
-        val allowsSearch = AssistantIntentGuard.allowsSearch(
-            query = rawQuery,
-            extracted = localExtracted,
-            hasContext = previousCriteria?.hasAnyFilter() == true ||
-                previousCriteria?.requiresClarification == true,
-            awaitingTimeClarification =
-                previousCriteria?.requiresClarification == true
-        )
-
-        if (!allowsSearch) {
-            return unsupportedRequestMessage()
+        if (mergedCriteria.usePreviousMovie && previousCriteria?.movieTitle.isNullOrBlank()) {
+            val topMovies = movies
+                .sortedWith(compareByDescending<Movie> { it.status == "NOW_SHOWING" }.thenByDescending { it.rating })
+                .take(4)
+            return AiMessage(
+                id = UUID.randomUUID().toString(),
+                sender = AiSender.ASSISTANT,
+                content = "Mình chưa rõ bạn đang nhắc đến bộ phim nào. Bạn chọn hoặc nhập tên phim nhé?",
+                timestamp = currentTimeFormatted(),
+                intentType = AiIntentType.CLARIFICATION,
+                clarificationOptions = topMovies.map { movie ->
+                    AiClarificationOption(
+                        label = movie.title,
+                        queryToSend = "Tìm suất chiếu phim ${movie.title}"
+                    )
+                }
+            )
         }
-
-        val remoteExtracted = runCatching {
-            val resp = aiApi.extractSearchCriteria(rawQuery)
-            if (resp.isSuccess && resp.data != null) {
-                AiMessageMapper.mapSearchCriteria(resp.data)
-            } else {
-                null
-            }
-        }.getOrNull()
-
-        var mergedCriteria = mergeRemoteAndLocalCriteria(
-            remoteExtracted = remoteExtracted,
-            localExtracted = localExtracted
-        )
 
         val isClearTimeSlot = normalizedQuery.contains("tat ca khung gio") ||
             normalizedQuery.contains("moi khung gio") ||
@@ -288,12 +507,21 @@ class AiRepositoryImpl(
         val isClearLocation = normalizedQuery.contains("bo loc khu vuc") ||
             normalizedQuery.contains("tat ca khu vuc") ||
             normalizedQuery.contains("moi khu vuc")
+        val isClearDate = mergedCriteria.anyDate ||
+            normalizedQuery.contains("bo loc ngay") ||
+            normalizedQuery.contains("khong phan biet ngay")
+        val isGeneralMoviesQuery = !mergedCriteria.usePreviousMovie &&
+            mergedCriteria.movieTitle.isNullOrBlank() &&
+            Regex("""\b(?:phim gi|phim nao|cac phim|phim khac|co phim|phim dang co|phim dang chieu)\b""")
+                .containsMatchIn(normalizedQuery)
 
         val shouldMergeContext = previousCriteria != null && (
             previousCriteria.requiresClarification ||
                 isClearTimeSlot ||
                 isClearLocation ||
-                isFollowUpRefinement(normalizedQuery, localExtracted, previousCriteria)
+                mergedCriteria.usePreviousMovie ||
+                (isClearDate && !isGeneralMoviesQuery) ||
+                (!isGeneralMoviesQuery && isFollowUpRefinement(normalizedQuery, mergedCriteria, previousCriteria))
             )
 
         if (shouldMergeContext) {
@@ -317,6 +545,13 @@ class AiRepositoryImpl(
                     locationMode = LocationFilterMode.NONE,
                     city = "",
                     locationLabel = null
+                )
+            }
+            if (isClearDate) {
+                mergedCriteria = mergedCriteria.copy(
+                    date = null,
+                    dateLabel = "Mọi ngày sắp tới",
+                    anyDate = true
                 )
             }
         }
@@ -347,15 +582,25 @@ class AiRepositoryImpl(
             )
         }
 
-        // Mặc định ngày hôm nay nếu người dùng tìm suất chiếu / khung giờ / rạp mà chưa nói rõ ngày
-        val targetDate = mergedCriteria.date?.takeIf { it.isNotBlank() }
-            ?: LocalDate.now().toString()
-        val targetDateLabel = mergedCriteria.dateLabel?.takeIf { it.isNotBlank() }
-            ?: formatFriendlyDateLabel(targetDate)
+        // Không ép mặc định hôm nay khi người dùng chấp nhận mọi ngày sắp tới (anyDate = true)
+        val isAnyDate = mergedCriteria.anyDate
+        val targetDate = if (isAnyDate) {
+            null
+        } else {
+            mergedCriteria.date?.takeIf { it.isNotBlank() }
+                ?: nowProvider().toLocalDate().toString()
+        }
+        val targetDateLabel = when {
+            isAnyDate -> "Mọi ngày sắp tới"
+            !mergedCriteria.dateLabel.isNullOrBlank() -> mergedCriteria.dateLabel
+            targetDate != null -> formatFriendlyDateLabel(targetDate)
+            else -> null
+        }
 
         val effectiveCriteria = mergedCriteria.copy(
             date = targetDate,
-            dateLabel = targetDateLabel
+            dateLabel = targetDateLabel,
+            anyDate = isAnyDate
         )
 
         // 1. Lọc danh sách rạp theo vị trí (GPS / Nhà tôi / Tỉnh thành) và thương hiệu / tên rạp
@@ -372,27 +617,18 @@ class AiRepositoryImpl(
         ).filter { item ->
             val c = item.cinema
             val cNorm = LocationUtils.normalizeSearchText("${c.brandName} ${c.name} ${c.address}")
-            val matchesBrand = if (effectiveCriteria.brand.isNotBlank()) {
-                cNorm.contains(LocationUtils.normalizeSearchText(effectiveCriteria.brand))
-            } else {
-                true
-            }
-            val matchesCinemaName = if (effectiveCriteria.cinemaName.isNotBlank()) {
-                cNorm.contains(LocationUtils.normalizeSearchText(effectiveCriteria.cinemaName))
-            } else {
-                true
-            }
-            matchesBrand && matchesCinemaName
+            matchesCinemaText(cNorm, effectiveCriteria.brand) &&
+                matchesCinemaText(cNorm, effectiveCriteria.cinemaName)
         }
 
         val matchingCinemaMap = filteredCinemaItems.associateBy { it.cinema.cinemaId }
 
-        // 2. Lọc danh sách phim theo tên phim & thể loại
-        val candidateMovies = movies.filter { movie ->
+        // 2. Lọc danh sách phim theo tên phim & thể loại (kèm tra cứu fallback nếu thiếu trong cache)
+        fun filterMovies(pool: List<Movie>): List<Movie> = pool.filter { movie ->
             val matchesTitle = if (!effectiveCriteria.movieTitle.isNullOrBlank()) {
                 val targetNorm = LocationUtils.normalizeSearchText(effectiveCriteria.movieTitle)
                 val titleNorm = LocationUtils.normalizeSearchText(movie.title)
-                titleNorm.contains(targetNorm) || targetNorm.contains(titleNorm)
+                matchesMovieTitleNorm(titleNorm, targetNorm)
             } else {
                 true
             }
@@ -414,21 +650,32 @@ class AiRepositoryImpl(
                 .thenByDescending { it.rating }
         )
 
-        // 3. Tải suất chiếu thực tế trong các ngày liên quan (bao gồm khoảng qua nửa đêm / offset âm)
+        var candidateMovies = filterMovies(movies)
+        if (candidateMovies.isEmpty() && !effectiveCriteria.movieTitle.isNullOrBlank()) {
+            val extraMovies = searchMoviesByKeyword(effectiveCriteria.movieTitle)
+            if (extraMovies.isNotEmpty()) {
+                candidateMovies = filterMovies((movies + extraMovies).distinctBy { it.movieId })
+            }
+        }
+
+        // 3. Tải suất chiếu thực tế theo ngày hoặc mọi ngày sắp tới (bao gồm khoảng qua nửa đêm / offset âm)
         val specificMovieId = if (!effectiveCriteria.movieTitle.isNullOrBlank() && candidateMovies.size == 1) {
             candidateMovies.first().movieId
         } else {
             null
         }
-        val queryDates = effectiveCriteria.relevantDates(targetDate)
-        val showtimesForDate = queryDates
-            .flatMap { queryDate ->
-                loadShowtimesForDate(
-                    date = queryDate,
-                    specificMovieId = specificMovieId
-                )
-            }
-            .distinctBy { it.showtimeId }
+        val showtimesForDate = if (isAnyDate || targetDate == null) {
+            loadShowtimesForDate(date = null, specificMovieId = specificMovieId)
+        } else {
+            effectiveCriteria.relevantDates(targetDate)
+                .flatMap { queryDate ->
+                    loadShowtimesForDate(
+                        date = queryDate,
+                        specificMovieId = specificMovieId
+                    )
+                }
+                .distinctBy { it.showtimeId }
+        }
 
         // Lọc suất chiếu theo khung giờ và rạp phù hợp
         val hasCinemaConstraint = effectiveCriteria.locationMode != LocationFilterMode.NONE ||
@@ -437,25 +684,48 @@ class AiRepositoryImpl(
             effectiveCriteria.cinemaName.isNotBlank()
 
         val now = nowProvider()
-        val slotFilteredShowtimes = showtimesForDate.filter { st ->
-            val isUpcoming = DateTimeUtils.isShowtimeUpcoming(st.startTime, st.status, now)
-            val matchesSlot = effectiveCriteria.matchesShowtimeTime(st.startTime, targetDate)
-            val matchesCinema = if (hasCinemaConstraint && cinemas.isNotEmpty()) {
+        fun matchesCinemaConstraint(st: Showtime): Boolean {
+            return if (hasCinemaConstraint && cinemas.isNotEmpty()) {
                 val byId = matchingCinemaMap.containsKey(st.cinemaId)
                 val byBrandText = if (!byId && effectiveCriteria.brand.isNotBlank()) {
-                    LocationUtils.normalizeSearchText(st.cinemaName)
-                        .contains(LocationUtils.normalizeSearchText(effectiveCriteria.brand))
+                    matchesCinemaText(LocationUtils.normalizeSearchText(st.cinemaName), effectiveCriteria.brand)
                 } else {
                     false
                 }
                 byId || byBrandText
             } else if (effectiveCriteria.brand.isNotBlank()) {
-                LocationUtils.normalizeSearchText(st.cinemaName)
-                    .contains(LocationUtils.normalizeSearchText(effectiveCriteria.brand))
+                matchesCinemaText(LocationUtils.normalizeSearchText(st.cinemaName), effectiveCriteria.brand)
             } else {
                 true
             }
-            isUpcoming && matchesSlot && matchesCinema
+        }
+
+        val slotFilteredShowtimes = showtimesForDate.filter { st ->
+            val isUpcoming = DateTimeUtils.isShowtimeUpcoming(st.startTime, st.status, now)
+            val matchesSlot = effectiveCriteria.matchesShowtimeTime(st.startTime, if (isAnyDate) null else targetDate)
+            isUpcoming && matchesSlot && matchesCinemaConstraint(st)
+        }
+
+        val cinemaFocusedQuery = isCinemaCentricQuery(normalizedQuery, effectiveCriteria)
+
+        var nextUpcomingShowtime: Showtime? = null
+        var nextUpcomingMatchesTime = true
+        var checkedNoUpcomingAtAll = false
+        if (!isAnyDate && slotFilteredShowtimes.isEmpty() && !cinemaFocusedQuery && specificMovieId != null) {
+            val upcomingAll = loadShowtimesForDate(date = null, specificMovieId = specificMovieId)
+                .filter { st ->
+                    DateTimeUtils.isShowtimeUpcoming(st.startTime, st.status, now) &&
+                        matchesCinemaConstraint(st)
+                }
+            val upcomingMatchingTime = upcomingAll.filter { st ->
+                effectiveCriteria.matchesShowtimeTime(st.startTime, targetDate = null)
+            }
+            nextUpcomingShowtime = upcomingMatchingTime.minByOrNull { it.startTime }
+            if (nextUpcomingShowtime == null && upcomingAll.isNotEmpty()) {
+                nextUpcomingShowtime = upcomingAll.minByOrNull { it.startTime }
+                nextUpcomingMatchesTime = false
+            }
+            checkedNoUpcomingAtAll = nextUpcomingShowtime == null
         }
 
         val showtimesByMovieId = slotFilteredShowtimes.groupBy { it.movieId }
@@ -523,8 +793,7 @@ class AiRepositoryImpl(
             )
         }
 
-        val cinemaFocusedQuery = isCinemaCentricQuery(normalizedQuery, effectiveCriteria)
-        val displayCriteria = if (cinemaFocusedQuery && mergedCriteria.date.isNullOrBlank()) {
+        val displayCriteria = if (cinemaFocusedQuery && mergedCriteria.date.isNullOrBlank() && !isAnyDate) {
             effectiveCriteria.copy(date = null, dateLabel = null)
         } else {
             effectiveCriteria
@@ -539,8 +808,7 @@ class AiRepositoryImpl(
 
         val shouldShowCinemasList = matchedCinemasPreview.isNotEmpty() && (
             cinemaFocusedQuery ||
-                finalSuggestedCards.isEmpty() ||
-                moviesWithShowtimesAtMatchedCinemas.isEmpty()
+                (hasCinemaConstraint && (finalSuggestedCards.isEmpty() || moviesWithShowtimesAtMatchedCinemas.isEmpty()))
             )
 
         val responseText = buildSearchResponseSummary(
@@ -550,7 +818,11 @@ class AiRepositoryImpl(
             totalMatchedCinemasCount = filteredCinemaItems.size,
             suggestedCards = finalSuggestedCards,
             matchedShowtimesCount = slotFilteredShowtimes.size,
-            allCinemas = cinemas
+            allCinemas = cinemas,
+            nextUpcomingShowtime = nextUpcomingShowtime,
+            nextUpcomingMatchesTime = nextUpcomingMatchesTime,
+            checkedNoUpcomingAtAll = checkedNoUpcomingAtAll,
+            showCinemaListBelow = shouldShowCinemasList
         )
 
         val followUpClarifications = when {
@@ -569,7 +841,10 @@ class AiRepositoryImpl(
             !cinemaFocusedQuery && (finalSuggestedCards.isEmpty() || slotFilteredShowtimes.isEmpty()) -> {
                 buildRelaxFilterOptions(
                     criteria = effectiveCriteria,
-                    hasMatchingCinemasInArea = filteredCinemaItems.isNotEmpty()
+                    hasMatchingCinemasInArea = filteredCinemaItems.isNotEmpty(),
+                    matchedMovieTitle = candidateMovies.singleOrNull()?.title,
+                    nextUpcomingShowtime = nextUpcomingShowtime,
+                    checkedNoUpcomingAtAll = checkedNoUpcomingAtAll
                 )
             }
             else -> emptyList()
@@ -618,7 +893,11 @@ class AiRepositoryImpl(
         totalMatchedCinemasCount: Int,
         suggestedCards: List<AiSuggestedMovieCard>,
         matchedShowtimesCount: Int,
-        allCinemas: List<Cinema> = emptyList()
+        allCinemas: List<Cinema> = emptyList(),
+        nextUpcomingShowtime: Showtime? = null,
+        nextUpcomingMatchesTime: Boolean = true,
+        checkedNoUpcomingAtAll: Boolean = false,
+        showCinemaListBelow: Boolean = false
     ): String {
         val filterSummary = criteria.activeFilterTags().joinToString(" • ")
 
@@ -686,13 +965,33 @@ class AiRepositoryImpl(
                 if (!criteria.genre.isNullOrBlank()) {
                     append(" thể loại **${criteria.genre}**")
                 }
-                if (!criteria.dateLabel.isNullOrBlank() && matchedShowtimesCount == 0) {
+                if (criteria.anyDate && matchedShowtimesCount == 0) {
+                    append(", nhưng hiện tại hệ thống chưa có lịch chiếu sắp tới nào")
+                    if (criteria.brand.isNotBlank()) append(" tại rạp ${criteria.brand}")
+                    if (criteria.city.isNotBlank()) append(" ở **${criteria.city}**")
+                    if (!criteria.timeRangeLabel.isNullOrBlank()) append(" khung giờ ${criteria.timeRangeLabel}")
+                    append(".")
+                } else if (!criteria.dateLabel.isNullOrBlank() && matchedShowtimesCount == 0) {
                     if (criteria.city.isNotBlank() && matchedCinemas.isEmpty()) {
                         append(" (hiện hệ thống chưa có cụm rạp tại **${criteria.city}**, bạn có thể chọn **Bỏ lọc khu vực ${criteria.city}** bên dưới hoặc nhấn **Đặt vé** trên thẻ phim để xem lịch chiếu tại các tỉnh/thành khác).")
+                    } else if (nextUpcomingShowtime != null) {
+                        val nextDt = DateTimeUtils.parseShowtimeStartDateTime(nextUpcomingShowtime.startTime)
+                        val nextTimeStr = nextDt?.format(DateTimeFormatter.ofPattern("HH:mm"))
+                            ?: DateTimeUtils.formatTime(nextUpcomingShowtime.startTime)
+                        val nextDateStr = nextDt?.format(DateTimeFormatter.ofPattern("dd/MM"))
+                            ?: nextUpcomingShowtime.startTime.take(10)
+                        append(" — hiện chưa có lịch chiếu vào ${criteria.dateLabel}")
+                        if (!nextUpcomingMatchesTime) append(" khớp bộ lọc giờ hiện tại")
+                        if (criteria.brand.isNotBlank()) append(" ở rạp ${criteria.brand}")
+                        append(", nhưng có suất chiếu sắp tới gần nhất vào lúc **$nextTimeStr ngày $nextDateStr**.")
+                    } else if (checkedNoUpcomingAtAll) {
+                        append(" — hiện chưa có lịch chiếu vào ${criteria.dateLabel}")
+                        if (criteria.brand.isNotBlank()) append(" ở rạp ${criteria.brand}")
+                        append(" và hệ thống cũng chưa có suất chiếu sắp tới nào khác cho phim này.")
                     } else {
                         append(" (hiện chưa có lịch chiếu khớp khung giờ tại ${criteria.dateLabel}")
                         if (criteria.brand.isNotBlank()) append(" ở rạp ${criteria.brand}")
-                        if (matchedCinemas.isNotEmpty() &&
+                        if (showCinemaListBelow && matchedCinemas.isNotEmpty() &&
                             (criteria.locationMode != LocationFilterMode.NONE || criteria.city.isNotBlank())
                         ) {
                             val isDist = criteria.locationMode == LocationFilterMode.CURRENT_LOCATION ||
@@ -714,7 +1013,10 @@ class AiRepositoryImpl(
 
     private fun buildRelaxFilterOptions(
         criteria: AiExtractedCriteria,
-        hasMatchingCinemasInArea: Boolean = true
+        hasMatchingCinemasInArea: Boolean = true,
+        matchedMovieTitle: String? = null,
+        nextUpcomingShowtime: Showtime? = null,
+        checkedNoUpcomingAtAll: Boolean = false
     ): List<AiClarificationOption> {
         val options = mutableListOf<AiClarificationOption>()
         if (criteria.city.isNotBlank() && !hasMatchingCinemasInArea) {
@@ -731,7 +1033,25 @@ class AiRepositoryImpl(
                 )
             )
         }
-        if (criteria.timeSlot != TimeSlotFilter.ALL) {
+        if (nextUpcomingShowtime != null) {
+            val nextDt = DateTimeUtils.parseShowtimeStartDateTime(nextUpcomingShowtime.startTime)
+            val nextDateStr = nextDt?.format(DateTimeFormatter.ofPattern("dd/MM"))
+                ?: nextUpcomingShowtime.startTime.take(10)
+            val targetName = matchedMovieTitle?.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+            options.add(
+                AiClarificationOption(
+                    label = "Xem lịch ngày $nextDateStr",
+                    queryToSend = "Tìm suất chiếu$targetName ngày $nextDateStr"
+                )
+            )
+            options.add(
+                AiClarificationOption(
+                    label = "Xem mọi ngày sắp tới",
+                    queryToSend = "Tìm suất chiếu phim này không phân biệt ngày"
+                )
+            )
+        }
+        if (criteria.timeSlot != TimeSlotFilter.ALL || criteria.hasExactTimeRange()) {
             options.add(
                 AiClarificationOption(
                     label = "Xem tất cả khung giờ",
@@ -739,25 +1059,40 @@ class AiRepositoryImpl(
                 )
             )
         }
-        val todayStr = LocalDate.now().toString()
-        if (criteria.date != todayStr) {
+        val noLocationOrTimeFilter = criteria.timeSlot == TimeSlotFilter.ALL &&
+            !criteria.hasExactTimeRange() &&
+            criteria.locationMode == LocationFilterMode.NONE &&
+            criteria.city.isBlank() &&
+            criteria.brand.isBlank()
+        if (checkedNoUpcomingAtAll || (criteria.anyDate && noLocationOrTimeFilter)) {
             options.add(
                 AiClarificationOption(
-                    label = "Đổi sang hôm nay",
-                    queryToSend = "Đổi sang hôm nay"
+                    label = "Xem phim có lịch chiếu",
+                    queryToSend = "Có phim gì đang có suất chiếu sắp tới?"
                 )
             )
-        }
-        val tomorrowStr = LocalDate.now().plusDays(1).toString()
-        if (criteria.date != tomorrowStr) {
-            options.add(
-                AiClarificationOption(
-                    label = "Đổi sang ngày mai",
-                    queryToSend = "Đổi sang ngày mai"
+        } else if (!criteria.anyDate && nextUpcomingShowtime == null) {
+            val today = nowProvider().toLocalDate()
+            val todayStr = today.toString()
+            if (criteria.date != todayStr) {
+                options.add(
+                    AiClarificationOption(
+                        label = "Đổi sang hôm nay",
+                        queryToSend = "Đổi sang hôm nay"
+                    )
                 )
-            )
+            }
+            val tomorrowStr = today.plusDays(1).toString()
+            if (criteria.date != tomorrowStr) {
+                options.add(
+                    AiClarificationOption(
+                        label = "Đổi sang ngày mai",
+                        queryToSend = "Đổi sang ngày mai"
+                    )
+                )
+            }
         }
-        return options.take(3)
+        return options.distinctBy { it.label }.take(3)
     }
 
     private fun buildFollowUpFaqOptions(currentQuestion: String): List<AiClarificationOption> {
@@ -779,34 +1114,44 @@ class AiRepositoryImpl(
         cinemas: List<Cinema>,
         previousCriteria: AiExtractedCriteria?
     ): AiExtractedCriteria {
-        val today = LocalDate.now()
+        val today = nowProvider().toLocalDate()
 
-        // 1. Trích xuất Ngày chiếu
-        val (extractedDate, extractedDateLabel) = extractDateFromQuery(normalizedQuery, today)
+        // 1. Trích xuất Tên phim TRƯỚC và ẩn khỏi chuỗi để tránh bắt nhầm địa điểm/giờ/thể loại từ tên phim
+        val movieMatch = findMovieMatchInQuery(normalizedQuery, movies)
+        val matchedMovie = movieMatch?.first
+        val movieTitle = matchedMovie?.title
+        val queryWithoutMovie = if (movieMatch != null) {
+            normalizedQuery.replaceFirst(movieMatch.second, " ").replace(Regex("\\s+"), " ").trim()
+        } else {
+            normalizedQuery
+        }
 
-        // 2. Trích xuất Khung giờ & kiểm tra giờ giấc mơ hồ
-        val timeExtraction = extractTimeSlotFromQuery(normalizedQuery)
+        // 2. Trích xuất Ngày chiếu hoặc ý định bỏ giới hạn ngày
+        val (extractedDate, extractedDateLabel) = extractDateFromQuery(queryWithoutMovie, today)
+        val anyDate = extractedDate == null && isAnyDatePhrase(queryWithoutMovie)
+        val resolvedDate = if (anyDate) null else extractedDate
+        val resolvedDateLabel = if (anyDate) "Mọi ngày sắp tới" else extractedDateLabel
+        val usePreviousMovie = matchedMovie == null && isPreviousMovieReference(queryWithoutMovie)
 
-        // 3. Trích xuất Hãng rạp & Rạp cụ thể trước để hỗ trợ nhận diện vị trí rạp
-        val (brand, cinemaName) = extractBrandAndCinema(normalizedQuery, cinemas)
+        // 3. Trích xuất Khung giờ & kiểm tra giờ giấc mơ hồ
+        val timeExtraction = extractTimeSlotFromQuery(queryWithoutMovie)
 
-        // 4. Trích xuất Vị trí (Gần nhà / Gần tôi / Tỉnh thành)
+        // 4. Trích xuất Hãng rạp & Rạp cụ thể trước để hỗ trợ nhận diện vị trí rạp
+        val (brand, cinemaName) = extractBrandAndCinema(queryWithoutMovie, cinemas)
+
+        // 5. Trích xuất Vị trí (Gần nhà / Gần tôi / Tỉnh thành)
         val (locationMode, city, locationLabel) = extractLocationFromQuery(
-            normalized = normalizedQuery,
+            normalized = queryWithoutMovie,
             cinemas = cinemas,
             matchedCinemaName = cinemaName,
             matchedBrand = brand
         )
 
-        // 5. Trích xuất Thể loại phim
-        val genre = extractGenreFromQuery(normalizedQuery, movies)
-
-        // 6. Trích xuất Tên phim
-        val matchedMovie = findMovieInQuery(normalizedQuery, movies)
-        val movieTitle = matchedMovie?.title
+        // 6. Trích xuất Thể loại phim
+        val genre = extractGenreFromQuery(queryWithoutMovie, movies)
 
         // Nếu người dùng trả lời câu hỏi làm rõ giờ ("tất cả khung giờ")
-        val resolvedSlot = if (normalizedQuery.contains("tat ca khung gio") || normalizedQuery.contains("moi khung gio")) {
+        val resolvedSlot = if (queryWithoutMovie.contains("tat ca khung gio") || queryWithoutMovie.contains("moi khung gio")) {
             TimeSlotFilter.ALL
         } else {
             timeExtraction.slot
@@ -815,8 +1160,8 @@ class AiRepositoryImpl(
         return AiExtractedCriteria(
             movieTitle = movieTitle,
             genre = genre,
-            date = extractedDate,
-            dateLabel = extractedDateLabel,
+            date = resolvedDate,
+            dateLabel = resolvedDateLabel,
             timeSlot = resolvedSlot,
             timeRangeLabel = timeExtraction.label,
             locationMode = locationMode,
@@ -825,7 +1170,9 @@ class AiRepositoryImpl(
             brand = brand,
             cinemaName = cinemaName,
             requiresClarification = timeExtraction.requiresClarification && previousCriteria?.requiresClarification != true,
-            clarificationQuestion = timeExtraction.clarificationQuestion
+            clarificationQuestion = timeExtraction.clarificationQuestion,
+            usePreviousMovie = usePreviousMovie,
+            anyDate = anyDate
         )
     }
 
@@ -1021,7 +1368,536 @@ class AiRepositoryImpl(
             }
         }
 
-        val cityAliases = mapOf(
+        for ((alias, canonical) in CITY_ALIASES) {
+            if (Regex("""\b$alias\b""").containsMatchIn(cleanNormalized)) {
+                val canonicalKey = LocationUtils.normalizeCityKey(canonical)
+                val matchedCatalogCity = catalogCities.firstOrNull { c ->
+                    LocationUtils.normalizeCityKey(c) == canonicalKey
+                } ?: canonical
+                return Triple(LocationFilterMode.PROVINCE, matchedCatalogCity, "Khu vực: $matchedCatalogCity")
+            }
+        }
+
+        // Bắt cụm địa danh sau từ khóa "o / tai / khu vuc / thanh pho" nếu người dùng hỏi địa điểm bất kỳ
+        if (matchedBrand.isBlank()) {
+            val placeRegex = Regex("""\b(?:o|tai|khu vuc|thanh pho)\s+(?:rap\s+)?([a-z0-9\s]{3,25}?)(?:\s+(?:khong|ko|chua|vay|nhi|ha|the|nao|di|nhe|nha|voi|giup|dum|xem|coi|a|ak|luon)|$)""")
+            val placeMatch = placeRegex.find(cleanNormalized)
+            if (placeMatch != null) {
+                val rawPlace = placeMatch.groupValues[1]
+                    .replace(Regex("""\s+(?:khong|ko|chua|vay|nhi|ha|the|nao|di|nhe|nha|voi|giup|dum|xem|coi|a|ak|luon)$"""), "")
+                    .trim()
+                val ignoredTokens = setOf(
+                    "gan day", "gan toi", "nha toi", "dau", "day", "rap", "he thong", "cineone",
+                    "cgv", "beta", "lotte", "galaxy", "bhd", "cinestar", "megags",
+                    "phim", "bo nay", "phim nay", "ngay", "hom nay", "ngay mai",
+                    "suat chieu", "lich chieu", "khong phan biet", "moi ngay", "tat ca"
+                )
+                val hasIgnoredWord = ignoredTokens.any { token ->
+                    Regex("""\b${Regex.escape(token)}\b""").containsMatchIn(rawPlace)
+                }
+                if (rawPlace.isNotBlank() && !ignoredTokens.contains(rawPlace) && !hasIgnoredWord) {
+                    val displayPlace = rawPlace.split(" ")
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+                    return Triple(LocationFilterMode.PROVINCE, displayPlace, "Khu vực: $displayPlace")
+                }
+            }
+        }
+
+        return Triple(LocationFilterMode.NONE, "", null)
+    }
+
+    private fun extractBrandAndCinema(
+        normalized: String,
+        cinemas: List<Cinema>
+    ): Pair<String, String> {
+        val phoneticQuery = normalized.replace("gach gia", "rach gia")
+        val sortedCinemas = cinemas.sortedByDescending { it.name.length }
+        for (cinema in sortedCinemas) {
+            val nameNorm = LocationUtils.normalizeSearchText(cinema.name)
+            if (nameNorm.length >= 5 && phoneticQuery.contains(nameNorm)) {
+                val brand = cinema.brandName.ifBlank {
+                    cinema.name.split(" ").firstOrNull().orEmpty()
+                }
+                return brand to cinema.name
+            }
+            // Hỗ trợ người dùng gõ tắt tên rạp bỏ qua chữ "Vincom / Plaza / Center / Mall / TTTM" (VD: "cgv rạch giá" -> "CGV Vincom Rạch Giá")
+            val shortCinemaNorm = nameNorm
+                .replace(Regex("""\b(vincom|mega mall|plaza|center|sense city|tttm|mall)\b"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            if (shortCinemaNorm.length >= 6 && shortCinemaNorm != nameNorm && phoneticQuery.contains(shortCinemaNorm)) {
+                val brand = cinema.brandName.ifBlank {
+                    cinema.name.split(" ").firstOrNull().orEmpty()
+                }
+                return brand to cinema.name
+            }
+        }
+
+        val knownBrands = listOf(
+            "Beta" to listOf("beta", "rap beta", "beta cinemas"),
+            "CGV" to listOf("cgv", "rap cgv"),
+            "Lotte" to listOf("lotte", "rap lotte", "lotte cinema"),
+            "Galaxy" to listOf("galaxy", "rap galaxy", "galaxy cinema"),
+            "BHD" to listOf("bhd", "rap bhd", "bhd star"),
+            "Cinestar" to listOf("cinestar", "rap cinestar"),
+            "Mega GS" to listOf("mega gs", "megags")
+        )
+        for ((brandLabel, tokens) in knownBrands) {
+            if (tokens.any { token -> Regex("""\b$token\b""").containsMatchIn(normalized) }) {
+                return brandLabel to ""
+            }
+        }
+
+        val catalogBrands = cinemas.map { it.brandName.trim() }.filter { it.isNotBlank() }.distinct()
+        for (brand in catalogBrands) {
+            val bNorm = LocationUtils.normalizeSearchText(brand)
+            if (bNorm.length >= 2 && Regex("""\b$bNorm\b""").containsMatchIn(normalized)) {
+                return brand to ""
+            }
+        }
+
+        return "" to ""
+    }
+
+    private fun extractGenreFromQuery(
+        normalized: String,
+        movies: List<Movie>
+    ): String? {
+        val catalogGenres = MovieViewModel.extractGenresFromMovies(movies)
+        for (g in catalogGenres.sortedByDescending { it.length }) {
+            val gNorm = LocationUtils.normalizeSearchText(g)
+            if (gNorm.length >= 3 && normalized.contains(gNorm)) {
+                return g
+            }
+        }
+
+        val commonGenres = listOf(
+            "kinh di" to "Kinh dị",
+            "hanh dong" to "Hành động",
+            "tinh cam" to "Tình cảm",
+            "lang man" to "Lãng mạn",
+            "hoat hinh" to "Hoạt hình",
+            "vien tuong" to "Khoa học viễn tưởng",
+            "khoa hoc vien tuong" to "Khoa học viễn tưởng",
+            "tam ly" to "Tâm lý",
+            "phieu luu" to "Phiêu lưu",
+            "gia dinh" to "Gia đình",
+            "bi an" to "Bí ẩn",
+            "hinh su" to "Hình sự",
+            "chien tranh" to "Chiến tranh",
+            "am nhac" to "Âm nhạc",
+            "tai lieu" to "Tài liệu",
+            "giat gan" to "Giật gân",
+            "than thoai" to "Thần thoại",
+            "lich su" to "Lịch sử",
+            "chinh kich" to "Chính kịch",
+            "hai huoc" to "Hài",
+            "phim hai" to "Hài"
+        )
+        for ((token, label) in commonGenres) {
+            if (normalized.contains(token)) {
+                val matchedCatalog = catalogGenres.firstOrNull { cg ->
+                    val cgNorm = LocationUtils.normalizeSearchText(cg)
+                    cgNorm.contains(token) || LocationUtils.normalizeSearchText(label).contains(cgNorm)
+                } ?: label
+                return matchedCatalog
+            }
+        }
+        return null
+    }
+
+    private fun findMovieMatchInQuery(
+        normalizedQuery: String,
+        movies: List<Movie>
+    ): Pair<Movie, String>? {
+        val sortedByLength = movies.sortedByDescending { it.title.length }
+        for (movie in sortedByLength) {
+            val titleNorm = LocationUtils.normalizeSearchText(movie.title)
+            if (titleNorm.length >= 3 &&
+                normalizedQuery.contains(titleNorm) &&
+                (titleNorm.length >= 4 || containsWholeTitleWords(normalizedQuery, titleNorm))
+            ) {
+                return movie to titleNorm
+            }
+            val subPart = movie.title.substringBefore(":").substringBefore("-").trim()
+            val subNorm = LocationUtils.normalizeSearchText(subPart)
+            if (subNorm.length >= 5 && normalizedQuery.contains(subNorm)) {
+                return movie to subNorm
+            }
+        }
+        return null
+    }
+
+    private fun isAnyDatePhrase(normalized: String): Boolean {
+        val patterns = listOf(
+            "khong phan biet ngay",
+            "ngay nao cung duoc",
+            "moi ngay",
+            "tat ca cac ngay",
+            "tat ca ngay",
+            "bo loc ngay",
+            "bat ky ngay nao",
+            "bat cu ngay nao",
+            "cac ngay sap toi",
+            "cac ngay toi"
+        )
+        return patterns.any { normalized.contains(it) }
+    }
+
+    private fun isPreviousMovieReference(normalized: String): Boolean {
+        return Regex("""\b(?:phim|bo|tap)\s+(?:nay|do|vua roi|tren|moi xem|vua tim)\b|\bcua no\b""")
+            .containsMatchIn(normalized)
+    }
+
+    private fun isExplicitFilterClearCommand(normalized: String): Boolean {
+        return Regex(
+            """^(?:tat ca|bo loc|bo loc gio|bo loc khu vuc|bo loc ngay|tat ca khung gio|moi khung gio|tat ca khu vuc|moi khu vuc)$"""
+        ).matches(normalized)
+    }
+
+    private fun matchesCinemaText(haystack: String, needleRaw: String): Boolean {
+        val needle = LocationUtils.normalizeSearchText(needleRaw)
+        if (needle.isBlank()) return true
+        if (haystack.contains(needle)) return true
+        val tokens = needle.split(Regex("\\s+")).filter { it.isNotBlank() }
+        return tokens.size > 1 && tokens.all { token -> haystack.contains(token) }
+    }
+
+    private fun isFaqOrPolicyIntent(normalized: String): Boolean {
+        val faqKeywords = listOf(
+            "quy dinh",
+            "doi ve",
+            "huy ve",
+            "doi/ huy ve",
+            "doi / huy ve",
+            "hoan tien",
+            "hoan ve",
+            "check-in",
+            "checkin",
+            "check in",
+            "huong dan",
+            "chinh sach",
+            "hoi dap",
+            "faq",
+            "hang thanh vien",
+            "the thanh vien",
+            "quyen loi vip",
+            "uu dai vip",
+            "diem thuong",
+            "mang do an",
+            "do tuoi",
+            "ma qr",
+            "soat ve"
+        )
+        if (faqKeywords.any { normalized.contains(it) }) return true
+        if (normalized == "vip" || normalized.startsWith("vip ") || normalized.endsWith(" vip")) return true
+        return false
+    }
+
+    private fun isTimeOrFilterClarificationReply(normalized: String): Boolean {
+        return normalized.contains("buoi sang") ||
+            normalized.contains("buoi chieu") ||
+            normalized.contains("buoi toi") ||
+            normalized.contains("tat ca khung gio") ||
+            normalized.contains("8:00") ||
+            normalized.contains("12:00") ||
+            normalized.contains("17:00") ||
+            normalized.contains("21:00") ||
+            normalized.contains("sang") ||
+            normalized.contains("toi") ||
+            normalized.contains("chieu")
+    }
+
+    private fun isFollowUpRefinement(
+        normalizedQuery: String,
+        extracted: AiExtractedCriteria,
+        previousCriteria: AiExtractedCriteria
+    ): Boolean {
+        if (!extracted.hasAnyFilter()) return false
+        val followUpPrefixes = listOf(
+            "doi sang",
+            "chon khung gio",
+            "khung gio",
+            "the con",
+            "vay con",
+            "con o",
+            "con tai",
+            "neu o",
+            "thay bang",
+            "o rap",
+            "tai rap",
+            "buoi sang",
+            "buoi chieu",
+            "buoi toi",
+            "tat ca khung gio",
+            "bo loc"
+        )
+        if (followUpPrefixes.any { normalizedQuery.contains(it) }) return true
+
+        // Nếu câu trước người dùng đang tìm một bộ phim hoặc thể loại cụ thể,
+        // và câu tiếp theo chỉ bổ sung/đổi ngày, giờ hoặc địa điểm (mà không phải câu hỏi danh sách rạp độc lập)
+        val prevHasMovieOrGenre = !previousCriteria.movieTitle.isNullOrBlank() || !previousCriteria.genre.isNullOrBlank()
+        val newHasMovieOrGenre = !extracted.movieTitle.isNullOrBlank() || !extracted.genre.isNullOrBlank()
+        if (prevHasMovieOrGenre && !newHasMovieOrGenre && !isCinemaCentricQuery(normalizedQuery, extracted)) {
+            return true
+        }
+        return false
+    }
+
+    private suspend fun loadAvailableMovies(): List<Movie> {
+        val cached = MovieRepositoryImpl.getCachedMoviesSnapshot()
+        if (cached.isNotEmpty()) return cached
+
+        var result: List<Movie> = emptyList()
+        movieRepository.getMovies(q = null, status = null, page = 0, size = 50).collect { res ->
+            if (res is Resource.Success) {
+                result = res.data.orEmpty()
+            }
+        }
+        return result
+    }
+
+    private suspend fun searchMoviesByKeyword(keyword: String): List<Movie> {
+        var result: List<Movie> = emptyList()
+        movieRepository.getMovies(q = keyword, status = null, page = 0, size = 10).collect { res ->
+            if (res is Resource.Success) {
+                result = res.data.orEmpty()
+            }
+        }
+        return result
+    }
+
+    private suspend fun loadAvailableCinemas(): List<Cinema> {
+        val cached = CinemaRepositoryImpl.getCachedCinemasSnapshot()
+        if (cached.isNotEmpty() && CinemaRepositoryImpl.isFullListFresh()) {
+            return cached
+        }
+
+        val accumulated = cached.toMutableList()
+        var page = 0
+        while (page < 15) {
+            var pageItems: List<Cinema> = emptyList()
+            var hadError = false
+            cinemaRepository.getCinemas(q = null, city = null, status = "ACTIVE", page = page).collect { res ->
+                when (res) {
+                    is Resource.Success -> pageItems = res.data.orEmpty()
+                    is Resource.Error -> hadError = true
+                    is Resource.Loading -> Unit
+                }
+            }
+            if (hadError) break
+            if (pageItems.isEmpty()) {
+                CinemaRepositoryImpl.markFullCatalogLoaded()
+                break
+            }
+            accumulated.addAll(pageItems)
+            if (pageItems.size < 10) {
+                CinemaRepositoryImpl.markFullCatalogLoaded()
+                break
+            }
+            page++
+        }
+        return accumulated.distinctBy { it.cinemaId }
+    }
+
+    private suspend fun loadShowtimesForDate(
+        date: String?,
+        specificMovieId: Long? = null
+    ): List<Showtime> {
+        val accumulated = mutableListOf<Showtime>()
+        val maxPages = if (specificMovieId != null) 4 else 6
+        var page = 0
+        while (page < maxPages) {
+            var pageItems: List<Showtime> = emptyList()
+            var hadError = false
+            showtimeRepository.getShowtimes(
+                movieId = specificMovieId,
+                cinemaId = null,
+                date = date,
+                page = page
+            ).collect { res ->
+                when (res) {
+                    is Resource.Success -> pageItems = res.data.orEmpty()
+                    is Resource.Error -> hadError = true
+                    is Resource.Loading -> Unit
+                }
+            }
+            if (hadError || pageItems.isEmpty()) break
+            accumulated.addAll(pageItems)
+            if (pageItems.size < 10) break
+            page++
+        }
+        return accumulated.distinctBy { it.showtimeId }
+    }
+
+    private fun formatFriendlyDateLabel(dateStr: String): String {
+        val today = nowProvider().toLocalDate()
+        val parsed = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: return dateStr
+        val ddMm = parsed.format(DateTimeFormatter.ofPattern("dd/MM"))
+        return when (parsed) {
+            today -> "Hôm nay ($ddMm)"
+            today.plusDays(1) -> "Ngày mai ($ddMm)"
+            today.plusDays(2) -> "Ngày kia ($ddMm)"
+            else -> ddMm
+        }
+    }
+
+    internal fun mergeRemoteAndLocalCriteria(
+        remoteExtracted: AiExtractedCriteria?,
+        localExtracted: AiExtractedCriteria
+    ): AiExtractedCriteria {
+        if (remoteExtracted == null) return localExtracted
+        if (remoteExtracted.remoteIntent == null &&
+            !remoteExtracted.hasAnyFilter() &&
+            !remoteExtracted.requiresClarification
+        ) {
+            return localExtracted
+        }
+
+        // AI-First: chỉ mượn ngày từ bộ phân tích local khi Gemini để null (ví dụ "cuối tuần", "thứ 7").
+        // Tuyệt đối không cho regex local tự thêm địa điểm, thể loại, rạp hay tên phim lên kết quả của Gemini.
+        val resolvedDate = if (!remoteExtracted.anyDate && remoteExtracted.date.isNullOrBlank() && !localExtracted.date.isNullOrBlank()) {
+            localExtracted.date
+        } else {
+            remoteExtracted.date
+        }
+        val resolvedDateLabel = when {
+            remoteExtracted.anyDate -> "Mọi ngày sắp tới"
+            !remoteExtracted.date.isNullOrBlank() -> remoteExtracted.dateLabel
+            !localExtracted.date.isNullOrBlank() -> localExtracted.dateLabel
+            else -> remoteExtracted.dateLabel
+        }
+        val base = remoteExtracted.copy(
+            date = resolvedDate,
+            dateLabel = resolvedDateLabel
+        )
+
+        if (remoteExtracted.requiresClarification) {
+            val question = remoteExtracted.clarificationQuestion?.takeIf { it.isNotBlank() }
+                ?: localExtracted.clarificationQuestion?.takeIf { it.isNotBlank() }
+                ?: "Bạn muốn xem khung giờ nào (sáng, chiều hay tối)?"
+            return base.copy(
+                timeSlot = TimeSlotFilter.ALL,
+                timeFrom = null,
+                timeTo = null,
+                startDayOffset = null,
+                endDayOffset = null,
+                startInclusive = null,
+                endInclusive = null,
+                timeRangeLabel = null,
+                requiresClarification = true,
+                clarificationQuestion = question
+            )
+        }
+
+        val remoteHasTime = remoteExtracted.timeSlot != TimeSlotFilter.ALL ||
+            !remoteExtracted.timeFrom.isNullOrBlank() ||
+            !remoteExtracted.timeTo.isNullOrBlank()
+
+        if (!remoteHasTime && localExtracted.requiresClarification) {
+            return base.copy(
+                requiresClarification = true,
+                clarificationQuestion = localExtracted.clarificationQuestion
+            )
+        }
+
+        return base
+    }
+
+    private fun groundCriteriaWithCatalog(
+        criteria: AiExtractedCriteria,
+        movies: List<Movie>,
+        cinemas: List<Cinema>
+    ): AiExtractedCriteria {
+        var groundedMovieTitle = criteria.movieTitle
+        if (!groundedMovieTitle.isNullOrBlank()) {
+            val targetNorm = LocationUtils.normalizeSearchText(groundedMovieTitle)
+            val exactMatches = movies.filter { LocationUtils.normalizeSearchText(it.title) == targetNorm }
+            val uniqueMovie = exactMatches.singleOrNull() ?: if (exactMatches.isEmpty()) {
+                movies.filter {
+                    val titleNorm = LocationUtils.normalizeSearchText(it.title)
+                    matchesMovieTitleNorm(titleNorm, targetNorm)
+                }.singleOrNull()
+            } else {
+                null
+            }
+            if (uniqueMovie != null) {
+                groundedMovieTitle = uniqueMovie.title
+            }
+        }
+
+        var groundedGenre = criteria.genre
+        if (!groundedGenre.isNullOrBlank()) {
+            val genreNorm = LocationUtils.normalizeSearchText(groundedGenre)
+            val catalogGenres = MovieViewModel.extractGenresFromMovies(movies)
+            val matchedGenre = catalogGenres.firstOrNull { cg ->
+                val cgNorm = LocationUtils.normalizeSearchText(cg)
+                cgNorm == genreNorm || cgNorm.contains(genreNorm) || genreNorm.contains(cgNorm)
+            }
+            if (matchedGenre != null) {
+                groundedGenre = matchedGenre
+            }
+        }
+
+        var groundedCity = criteria.city
+        var groundedLocationLabel = criteria.locationLabel
+        if (criteria.locationMode == LocationFilterMode.PROVINCE && groundedCity.isNotBlank()) {
+            val catalogCities = cinemas.map { it.city.trim() }.filter { it.isNotBlank() }.distinct()
+            val cleanCity = LocationUtils.normalizeSearchText(groundedCity)
+                .replace(Regex("[.,\\-_/]+"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            val cityKey = LocationUtils.normalizeCityKey(groundedCity)
+            val aliasCanonical = CITY_ALIASES[cleanCity] ?: CITY_ALIASES[cityKey]
+            val canonicalKey = LocationUtils.normalizeCityKey(aliasCanonical ?: groundedCity)
+            groundedCity = catalogCities.firstOrNull { c ->
+                LocationUtils.normalizeCityKey(c) == canonicalKey
+            } ?: aliasCanonical ?: groundedCity
+            groundedLocationLabel = "Khu vực: $groundedCity"
+        }
+
+        var groundedBrand = criteria.brand
+        var groundedCinemaName = criteria.cinemaName
+        val cinemaLookup = groundedCinemaName.ifBlank { groundedBrand }
+        if (cinemaLookup.isNotBlank()) {
+            val (resolvedBrand, resolvedCinema) = extractBrandAndCinema(
+                LocationUtils.normalizeSearchText(cinemaLookup),
+                cinemas
+            )
+            if (resolvedCinema.isNotBlank()) {
+                groundedBrand = resolvedBrand.ifBlank { groundedBrand }
+                groundedCinemaName = resolvedCinema
+            } else if (resolvedBrand.isNotBlank()) {
+                groundedBrand = resolvedBrand
+            }
+        }
+
+        val groundedDate = if (criteria.anyDate) null else criteria.date
+        val groundedDateLabel = when {
+            criteria.anyDate -> "Mọi ngày sắp tới"
+            !groundedDate.isNullOrBlank() -> formatFriendlyDateLabel(groundedDate)
+            else -> criteria.dateLabel
+        }
+
+        return criteria.copy(
+            movieTitle = groundedMovieTitle,
+            genre = groundedGenre,
+            date = groundedDate,
+            dateLabel = groundedDateLabel,
+            city = groundedCity,
+            locationLabel = groundedLocationLabel,
+            brand = groundedBrand,
+            cinemaName = groundedCinemaName
+        )
+    }
+
+    private fun currentTimeFormatted(): String {
+        return nowProvider().toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))
+    }
+
+    companion object {
+        private val CITY_ALIASES = mapOf(
             "ha noi" to "Hà Nội",
             "hanoi" to "Hà Nội",
             "hn" to "Hà Nội",
@@ -1136,404 +2012,5 @@ class AiRepositoryImpl(
             "bac kan" to "Bắc Kạn",
             "ha giang" to "Hà Giang"
         )
-        for ((alias, canonical) in cityAliases) {
-            if (Regex("""\b$alias\b""").containsMatchIn(cleanNormalized)) {
-                val canonicalKey = LocationUtils.normalizeCityKey(canonical)
-                val matchedCatalogCity = catalogCities.firstOrNull { c ->
-                    LocationUtils.normalizeCityKey(c) == canonicalKey
-                } ?: canonical
-                return Triple(LocationFilterMode.PROVINCE, matchedCatalogCity, "Khu vực: $matchedCatalogCity")
-            }
-        }
-
-        // Bắt cụm địa danh sau từ khóa "o / tai / khu vuc / tinh / thanh pho" nếu người dùng hỏi địa điểm bất kỳ
-        if (matchedBrand.isBlank()) {
-            val placeRegex = Regex("""\b(?:o|tai|khu vuc|tinh|thanh pho)\s+(?:rap\s+)?([a-z0-9\s]{3,25}?)(?:\s+(?:khong|ko|chua|vay|nhi|ha|the|nao|di|nhe|nha|voi|giup|dum|xem|coi|a|ak|luon)|$)""")
-            val placeMatch = placeRegex.find(cleanNormalized)
-            if (placeMatch != null) {
-                val rawPlace = placeMatch.groupValues[1]
-                    .replace(Regex("""\s+(?:khong|ko|chua|vay|nhi|ha|the|nao|di|nhe|nha|voi|giup|dum|xem|coi|a|ak|luon)$"""), "")
-                    .trim()
-                val ignoredTokens = setOf(
-                    "gan day", "gan toi", "nha toi", "dau", "day", "rap", "he thong", "cineone",
-                    "cgv", "beta", "lotte", "galaxy", "bhd", "cinestar", "megags"
-                )
-                val hasBrandWord = ignoredTokens.any { token ->
-                    Regex("""\b$token\b""").containsMatchIn(rawPlace)
-                }
-                if (rawPlace.isNotBlank() && !ignoredTokens.contains(rawPlace) && !hasBrandWord) {
-                    val displayPlace = rawPlace.split(" ")
-                        .filter { it.isNotBlank() }
-                        .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
-                    return Triple(LocationFilterMode.PROVINCE, displayPlace, "Khu vực: $displayPlace")
-                }
-            }
-        }
-
-        return Triple(LocationFilterMode.NONE, "", null)
-    }
-
-    private fun extractBrandAndCinema(
-        normalized: String,
-        cinemas: List<Cinema>
-    ): Pair<String, String> {
-        val phoneticQuery = normalized.replace("gach gia", "rach gia")
-        val sortedCinemas = cinemas.sortedByDescending { it.name.length }
-        for (cinema in sortedCinemas) {
-            val nameNorm = LocationUtils.normalizeSearchText(cinema.name)
-            if (nameNorm.length >= 5 && phoneticQuery.contains(nameNorm)) {
-                val brand = cinema.brandName.ifBlank {
-                    cinema.name.split(" ").firstOrNull().orEmpty()
-                }
-                return brand to cinema.name
-            }
-            // Hỗ trợ người dùng gõ tắt tên rạp bỏ qua chữ "Vincom / Plaza / Center / Mall / TTTM" (VD: "cgv rạch giá" -> "CGV Vincom Rạch Giá")
-            val shortCinemaNorm = nameNorm
-                .replace(Regex("""\b(vincom|mega mall|plaza|center|sense city|tttm|mall)\b"""), " ")
-                .replace(Regex("""\s+"""), " ")
-                .trim()
-            if (shortCinemaNorm.length >= 6 && shortCinemaNorm != nameNorm && phoneticQuery.contains(shortCinemaNorm)) {
-                val brand = cinema.brandName.ifBlank {
-                    cinema.name.split(" ").firstOrNull().orEmpty()
-                }
-                return brand to cinema.name
-            }
-        }
-
-        val knownBrands = listOf(
-            "Beta" to listOf("beta", "rap beta", "beta cinemas"),
-            "CGV" to listOf("cgv", "rap cgv"),
-            "Lotte" to listOf("lotte", "rap lotte", "lotte cinema"),
-            "Galaxy" to listOf("galaxy", "rap galaxy", "galaxy cinema"),
-            "BHD" to listOf("bhd", "rap bhd", "bhd star"),
-            "Cinestar" to listOf("cinestar", "rap cinestar"),
-            "Mega GS" to listOf("mega gs", "megags")
-        )
-        for ((brandLabel, tokens) in knownBrands) {
-            if (tokens.any { token -> Regex("""\b$token\b""").containsMatchIn(normalized) }) {
-                return brandLabel to ""
-            }
-        }
-
-        val catalogBrands = cinemas.map { it.brandName.trim() }.filter { it.isNotBlank() }.distinct()
-        for (brand in catalogBrands) {
-            val bNorm = LocationUtils.normalizeSearchText(brand)
-            if (bNorm.length >= 2 && Regex("""\b$bNorm\b""").containsMatchIn(normalized)) {
-                return brand to ""
-            }
-        }
-
-        return "" to ""
-    }
-
-    private fun extractGenreFromQuery(
-        normalized: String,
-        movies: List<Movie>
-    ): String? {
-        val catalogGenres = MovieViewModel.extractGenresFromMovies(movies)
-        for (g in catalogGenres.sortedByDescending { it.length }) {
-            val gNorm = LocationUtils.normalizeSearchText(g)
-            if (gNorm.length >= 3 && normalized.contains(gNorm)) {
-                return g
-            }
-        }
-
-        val commonGenres = listOf(
-            "kinh di" to "Kinh dị",
-            "hanh dong" to "Hành động",
-            "tinh cam" to "Tình cảm",
-            "lang man" to "Lãng mạn",
-            "hoat hinh" to "Hoạt hình",
-            "vien tuong" to "Khoa học viễn tưởng",
-            "khoa hoc vien tuong" to "Khoa học viễn tưởng",
-            "tam ly" to "Tâm lý",
-            "phieu luu" to "Phiêu lưu",
-            "gia dinh" to "Gia đình",
-            "bi an" to "Bí ẩn",
-            "hinh su" to "Hình sự",
-            "chien tranh" to "Chiến tranh",
-            "am nhac" to "Âm nhạc",
-            "tai lieu" to "Tài liệu",
-            "giat gan" to "Giật gân",
-            "than thoai" to "Thần thoại",
-            "lich su" to "Lịch sử",
-            "chinh kich" to "Chính kịch",
-            "hai huoc" to "Hài",
-            "phim hai" to "Hài"
-        )
-        for ((token, label) in commonGenres) {
-            if (normalized.contains(token)) {
-                val matchedCatalog = catalogGenres.firstOrNull { cg ->
-                    val cgNorm = LocationUtils.normalizeSearchText(cg)
-                    cgNorm.contains(token) || LocationUtils.normalizeSearchText(label).contains(cgNorm)
-                } ?: label
-                return matchedCatalog
-            }
-        }
-        return null
-    }
-
-    private fun findMovieInQuery(
-        normalizedQuery: String,
-        movies: List<Movie>
-    ): Movie? {
-        val sortedByLength = movies.sortedByDescending { it.title.length }
-        for (movie in sortedByLength) {
-            val titleNorm = LocationUtils.normalizeSearchText(movie.title)
-            if (titleNorm.length >= 3 && normalizedQuery.contains(titleNorm)) {
-                return movie
-            }
-            val subPart = movie.title.substringBefore(":").substringBefore("-").trim()
-            val subNorm = LocationUtils.normalizeSearchText(subPart)
-            if (subNorm.length >= 5 && normalizedQuery.contains(subNorm)) {
-                return movie
-            }
-        }
-        return null
-    }
-
-    private fun extractCandidateMovieTitleFromReviewQuery(rawQuery: String): String {
-        val cleaned = rawQuery
-            .replace(Regex("(?i)tóm tắt review phim|tóm tắt review|tom tat review|review phim|review|đánh giá phim|đánh giá|nhận xét phim|nhận xét"), "")
-            .trim()
-            .trim('"', '\'', '?', '.', ',', ':', '-')
-            .trim()
-        return cleaned
-    }
-
-    private fun isFaqOrPolicyIntent(normalized: String): Boolean {
-        val faqKeywords = listOf(
-            "quy dinh",
-            "doi ve",
-            "huy ve",
-            "doi/ huy ve",
-            "doi / huy ve",
-            "hoan tien",
-            "hoan ve",
-            "check-in",
-            "checkin",
-            "check in",
-            "huong dan",
-            "chinh sach",
-            "hoi dap",
-            "faq",
-            "hang thanh vien",
-            "the thanh vien",
-            "quyen loi vip",
-            "uu dai vip",
-            "diem thuong",
-            "mang do an",
-            "do tuoi",
-            "ma qr",
-            "soat ve"
-        )
-        if (faqKeywords.any { normalized.contains(it) }) return true
-        if (normalized == "vip" || normalized.startsWith("vip ") || normalized.endsWith(" vip")) return true
-        return false
-    }
-
-    private fun isReviewSummaryIntent(normalized: String): Boolean {
-        val reviewKeywords = listOf(
-            "review",
-            "tom tat review",
-            "danh gia phim",
-            "nhan xet phim",
-            "khen che",
-            "co hay khong",
-            "binh luan phim"
-        )
-        return reviewKeywords.any { normalized.contains(it) }
-    }
-
-    private fun isTimeOrFilterClarificationReply(normalized: String): Boolean {
-        return normalized.contains("buoi sang") ||
-            normalized.contains("buoi chieu") ||
-            normalized.contains("buoi toi") ||
-            normalized.contains("tat ca khung gio") ||
-            normalized.contains("8:00") ||
-            normalized.contains("12:00") ||
-            normalized.contains("17:00") ||
-            normalized.contains("21:00") ||
-            normalized.contains("sang") ||
-            normalized.contains("toi") ||
-            normalized.contains("chieu")
-    }
-
-    private fun isFollowUpRefinement(
-        normalizedQuery: String,
-        extracted: AiExtractedCriteria,
-        previousCriteria: AiExtractedCriteria
-    ): Boolean {
-        if (!extracted.hasAnyFilter()) return false
-        val followUpPrefixes = listOf(
-            "doi sang",
-            "chon khung gio",
-            "khung gio",
-            "the con",
-            "vay con",
-            "con o",
-            "con tai",
-            "neu o",
-            "thay bang",
-            "o rap",
-            "tai rap",
-            "buoi sang",
-            "buoi chieu",
-            "buoi toi",
-            "tat ca khung gio",
-            "bo loc"
-        )
-        if (followUpPrefixes.any { normalizedQuery.contains(it) }) return true
-
-        // Nếu câu trước người dùng đang tìm một bộ phim hoặc thể loại cụ thể,
-        // và câu tiếp theo chỉ bổ sung/đổi ngày, giờ hoặc địa điểm (mà không phải câu hỏi danh sách rạp độc lập)
-        val prevHasMovieOrGenre = !previousCriteria.movieTitle.isNullOrBlank() || !previousCriteria.genre.isNullOrBlank()
-        val newHasMovieOrGenre = !extracted.movieTitle.isNullOrBlank() || !extracted.genre.isNullOrBlank()
-        if (prevHasMovieOrGenre && !newHasMovieOrGenre && !isCinemaCentricQuery(normalizedQuery, extracted)) {
-            return true
-        }
-        return false
-    }
-
-    private suspend fun loadAvailableMovies(): List<Movie> {
-        val cached = MovieRepositoryImpl.getCachedMoviesSnapshot()
-        if (cached.isNotEmpty()) return cached
-
-        var result: List<Movie> = emptyList()
-        movieRepository.getMovies(q = null, status = null, page = 0, size = 50).collect { res ->
-            if (res is Resource.Success) {
-                result = res.data.orEmpty()
-            }
-        }
-        return result
-    }
-
-    private suspend fun searchMoviesByKeyword(keyword: String): List<Movie> {
-        var result: List<Movie> = emptyList()
-        movieRepository.getMovies(q = keyword, status = null, page = 0, size = 10).collect { res ->
-            if (res is Resource.Success) {
-                result = res.data.orEmpty()
-            }
-        }
-        return result
-    }
-
-    private suspend fun loadAvailableCinemas(): List<Cinema> {
-        val cached = CinemaRepositoryImpl.getCachedCinemasSnapshot()
-        if (cached.isNotEmpty() && CinemaRepositoryImpl.isFullListFresh()) {
-            return cached
-        }
-
-        val accumulated = cached.toMutableList()
-        var page = 0
-        while (page < 15) {
-            var pageItems: List<Cinema> = emptyList()
-            var hadError = false
-            cinemaRepository.getCinemas(q = null, city = null, status = "ACTIVE", page = page).collect { res ->
-                when (res) {
-                    is Resource.Success -> pageItems = res.data.orEmpty()
-                    is Resource.Error -> hadError = true
-                    is Resource.Loading -> Unit
-                }
-            }
-            if (hadError) break
-            if (pageItems.isEmpty()) {
-                CinemaRepositoryImpl.markFullCatalogLoaded()
-                break
-            }
-            accumulated.addAll(pageItems)
-            if (pageItems.size < 10) {
-                CinemaRepositoryImpl.markFullCatalogLoaded()
-                break
-            }
-            page++
-        }
-        return accumulated.distinctBy { it.cinemaId }
-    }
-
-    private suspend fun loadShowtimesForDate(
-        date: String,
-        specificMovieId: Long? = null
-    ): List<Showtime> {
-        val accumulated = mutableListOf<Showtime>()
-        val maxPages = if (specificMovieId != null) 4 else 6
-        var page = 0
-        while (page < maxPages) {
-            var pageItems: List<Showtime> = emptyList()
-            var hadError = false
-            showtimeRepository.getShowtimes(
-                movieId = specificMovieId,
-                cinemaId = null,
-                date = date,
-                page = page
-            ).collect { res ->
-                when (res) {
-                    is Resource.Success -> pageItems = res.data.orEmpty()
-                    is Resource.Error -> hadError = true
-                    is Resource.Loading -> Unit
-                }
-            }
-            if (hadError || pageItems.isEmpty()) break
-            accumulated.addAll(pageItems)
-            if (pageItems.size < 10) break
-            page++
-        }
-        return accumulated.distinctBy { it.showtimeId }
-    }
-
-    private fun formatFriendlyDateLabel(dateStr: String): String {
-        val today = LocalDate.now()
-        val parsed = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: return dateStr
-        val ddMm = parsed.format(DateTimeFormatter.ofPattern("dd/MM"))
-        return when (parsed) {
-            today -> "Hôm nay ($ddMm)"
-            today.plusDays(1) -> "Ngày mai ($ddMm)"
-            today.plusDays(2) -> "Ngày kia ($ddMm)"
-            else -> ddMm
-        }
-    }
-
-    internal fun mergeRemoteAndLocalCriteria(
-        remoteExtracted: AiExtractedCriteria?,
-        localExtracted: AiExtractedCriteria
-    ): AiExtractedCriteria {
-        if (remoteExtracted == null) return localExtracted
-
-        val merged = localExtracted.mergeWith(remoteExtracted)
-
-        if (remoteExtracted.requiresClarification) {
-            val question = remoteExtracted.clarificationQuestion?.takeIf { it.isNotBlank() }
-                ?: localExtracted.clarificationQuestion?.takeIf { it.isNotBlank() }
-                ?: "Bạn muốn xem khung giờ nào (sáng, chiều hay tối)?"
-            return merged.copy(
-                timeSlot = TimeSlotFilter.ALL,
-                timeFrom = null,
-                timeTo = null,
-                startDayOffset = null,
-                endDayOffset = null,
-                startInclusive = null,
-                endInclusive = null,
-                timeRangeLabel = null,
-                requiresClarification = true,
-                clarificationQuestion = question
-            )
-        }
-
-        val remoteHasTime = remoteExtracted.timeSlot != TimeSlotFilter.ALL ||
-            !remoteExtracted.timeFrom.isNullOrBlank() ||
-            !remoteExtracted.timeTo.isNullOrBlank()
-
-        if (!remoteHasTime && localExtracted.requiresClarification) {
-            return merged.copy(
-                requiresClarification = true,
-                clarificationQuestion = localExtracted.clarificationQuestion
-            )
-        }
-
-        return merged
-    }
-
-    private fun currentTimeFormatted(): String {
-        return LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
     }
 }

@@ -17,6 +17,13 @@ enum class AiIntentType {
     GREETING_HELP
 }
 
+enum class AiRemoteIntent {
+    SEARCH,
+    REVIEW_SUMMARY,
+    FAQ_POLICY,
+    UNSUPPORTED
+}
+
 data class AiExtractedCriteria(
     val movieTitle: String? = null,
     val genre: String? = null,
@@ -36,7 +43,10 @@ data class AiExtractedCriteria(
     val brand: String = "",
     val cinemaName: String = "",
     val requiresClarification: Boolean = false,
-    val clarificationQuestion: String? = null
+    val clarificationQuestion: String? = null,
+    val usePreviousMovie: Boolean = false,
+    val anyDate: Boolean = false,
+    val remoteIntent: AiRemoteIntent? = null
 ) {
     fun hasExactTimeRange(): Boolean = !timeFrom.isNullOrBlank() || !timeTo.isNullOrBlank()
 
@@ -65,7 +75,9 @@ data class AiExtractedCriteria(
             locationMode != LocationFilterMode.NONE ||
             city.isNotBlank() ||
             brand.isNotBlank() ||
-            cinemaName.isNotBlank()
+            cinemaName.isNotBlank() ||
+            usePreviousMovie ||
+            anyDate
     }
 
     fun matchesShowtimeTime(isoDateTime: String?, targetDate: String? = this.date): Boolean {
@@ -84,6 +96,8 @@ data class AiExtractedCriteria(
             tags.add("Ngày: $dateLabel")
         } else if (!date.isNullOrBlank()) {
             tags.add("Ngày: $date")
+        } else if (anyDate) {
+            tags.add("Ngày: Mọi ngày sắp tới")
         }
         if (timeSlot != TimeSlotFilter.ALL) {
             tags.add("Giờ: ${timeRangeLabel ?: timeSlot.label}")
@@ -134,11 +148,26 @@ data class AiExtractedCriteria(
         } else {
             this.timeRangeLabel
         }
+        val resolvedAnyDate = when {
+            newer.anyDate -> true
+            !newer.date.isNullOrBlank() -> false
+            else -> this.anyDate
+        }
+        val resolvedDate = when {
+            newer.anyDate -> null
+            !newer.date.isNullOrBlank() -> newer.date
+            else -> this.date
+        }
+        val resolvedDateLabel = when {
+            newer.anyDate -> "Mọi ngày sắp tới"
+            !newer.date.isNullOrBlank() -> newer.dateLabel?.takeIf { it.isNotBlank() } ?: newer.date
+            else -> this.dateLabel
+        }
         return AiExtractedCriteria(
             movieTitle = newer.movieTitle?.takeIf { it.isNotBlank() } ?: this.movieTitle,
             genre = newer.genre?.takeIf { it.isNotBlank() } ?: this.genre,
-            date = newer.date?.takeIf { it.isNotBlank() } ?: this.date,
-            dateLabel = newer.dateLabel?.takeIf { it.isNotBlank() } ?: this.dateLabel,
+            date = resolvedDate,
+            dateLabel = resolvedDateLabel,
             timeSlot = resolvedTimeSlot,
             timeFrom = resolvedTimeFrom,
             timeTo = resolvedTimeTo,
@@ -153,7 +182,10 @@ data class AiExtractedCriteria(
             brand = newer.brand.ifBlank { this.brand },
             cinemaName = newer.cinemaName.ifBlank { this.cinemaName },
             requiresClarification = newer.requiresClarification,
-            clarificationQuestion = newer.clarificationQuestion
+            clarificationQuestion = newer.clarificationQuestion,
+            usePreviousMovie = newer.usePreviousMovie,
+            anyDate = resolvedAnyDate,
+            remoteIntent = newer.remoteIntent ?: this.remoteIntent
         )
     }
 }

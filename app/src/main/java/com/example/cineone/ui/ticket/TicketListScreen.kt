@@ -14,8 +14,11 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -185,7 +188,17 @@ fun TicketItemCard(
                 Icon(Icons.Default.AccessTime, contentDescription = null, tint = CineRedPrimary, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "${ticket.showTime} - ${ticket.showDate}",
+                    text = buildAnnotatedString {
+                        if (ticket.showTime.isNotBlank()) {
+                            append("Giờ chiếu ")
+                            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                                append(ticket.showTime)
+                            }
+                        } else {
+                            append("Chưa có giờ chiếu")
+                        }
+                        if (ticket.showDate.isNotBlank()) append(" • ${ticket.showDate}")
+                    },
                     color = CineTextWhite,
                     fontWeight = FontWeight.Medium,
                     fontSize = 13.sp
