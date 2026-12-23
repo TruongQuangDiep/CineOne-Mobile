@@ -119,10 +119,6 @@ data class ExactTimeRangeFilter(
         if (!hasBounds()) return true
         val showtimeDt = parseShowtimeDateTime(isoDateTime, targetDate) ?: return false
 
-        val baseDate = targetDate?.takeIf { it.isNotBlank() }
-            ?.let { runCatching { LocalDate.parse(it.trim().take(10)) }.getOrNull() }
-            ?: showtimeDt.toLocalDate()
-
         val fromTime = parseLocalTime(from)
         val toTime = parseLocalTime(to)
 
@@ -132,6 +128,28 @@ data class ExactTimeRangeFilter(
             else -> resolvedStartOffset
         }
 
+        if (targetDate.isNullOrBlank()) {
+            val todayBase = showtimeDt.toLocalDate()
+            if (resolvedEndOffset > resolvedStartOffset) {
+                return matchesWithBaseDate(showtimeDt, todayBase, fromTime, toTime, resolvedStartOffset, resolvedEndOffset) ||
+                    matchesWithBaseDate(showtimeDt, todayBase.minusDays(1), fromTime, toTime, resolvedStartOffset, resolvedEndOffset)
+            }
+            return matchesWithBaseDate(showtimeDt, todayBase, fromTime, toTime, resolvedStartOffset, resolvedEndOffset)
+        }
+
+        val baseDate = runCatching { LocalDate.parse(targetDate.trim().take(10)) }.getOrNull()
+            ?: showtimeDt.toLocalDate()
+        return matchesWithBaseDate(showtimeDt, baseDate, fromTime, toTime, resolvedStartOffset, resolvedEndOffset)
+    }
+
+    private fun matchesWithBaseDate(
+        showtimeDt: LocalDateTime,
+        baseDate: LocalDate,
+        fromTime: LocalTime?,
+        toTime: LocalTime?,
+        resolvedStartOffset: Int,
+        resolvedEndOffset: Int
+    ): Boolean {
         val startBound = fromTime?.let { baseDate.plusDays(resolvedStartOffset.toLong()).atTime(it) }
         val endBound = toTime?.let { baseDate.plusDays(resolvedEndOffset.toLong()).atTime(it) }
 

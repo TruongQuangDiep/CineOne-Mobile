@@ -2,15 +2,20 @@ package com.example.cineone.data.repository
 
 import com.example.cineone.core.common.Resource
 import com.example.cineone.core.util.DateTimeUtils
+import com.example.cineone.core.util.ExactTimeRangeFilter
+import com.example.cineone.core.util.LocationFilterMode
 import com.example.cineone.core.util.TimeSlotFilter
 import com.example.cineone.data.dto.ApiResponseDto
 import com.example.cineone.data.dto.ai.AiSearchCriteriaResponseDto
 import com.example.cineone.data.dto.ai.AiTimeRangeDto
+import com.example.cineone.data.dto.ai.FaqAnswerResponseDto
+import com.example.cineone.data.dto.ai.ReviewSummaryResponseDto
 import com.example.cineone.data.mapper.AiMessageMapper
 import com.example.cineone.data.remote.ai.AiApi
 import com.example.cineone.domain.model.AiExtractedCriteria
 import com.example.cineone.domain.model.AiIntentType
 import com.example.cineone.domain.model.AiMessage
+import com.example.cineone.domain.model.AiRemoteIntent
 import com.example.cineone.domain.model.Cinema
 import com.example.cineone.domain.model.Fnb
 import com.example.cineone.domain.model.Movie
@@ -62,19 +67,54 @@ class AiRepositorySearchCriteriaTest {
     private class FakeAiApi(
         private val handler: (String) -> ApiResponseDto<AiSearchCriteriaResponseDto>
     ) : AiApi(HttpClient()) {
+        val summaryRequests = mutableListOf<Long>()
+        val searchRequests = mutableListOf<String>()
+        val faqRequests = mutableListOf<String>()
+
         override suspend fun extractSearchCriteria(query: String): ApiResponseDto<AiSearchCriteriaResponseDto> {
+            searchRequests += query
             return handler(query)
+        }
+
+        override suspend fun getMovieReviewSummary(movieId: Long): ApiResponseDto<ReviewSummaryResponseDto> {
+            summaryRequests += movieId
+            return ApiResponseDto(data = ReviewSummaryResponseDto(
+                movieId = movieId, reviewCount = 2, averageRating = 4.5, summary = "Khán giả thích phần hành động."
+            ))
+        }
+
+        override suspend fun askFaq(question: String): ApiResponseDto<FaqAnswerResponseDto> {
+            faqRequests += question
+            return ApiResponseDto(
+                status = 200,
+                data = FaqAnswerResponseDto(
+                    answer = "Vé đã mua không hỗ trợ đổi sang suất khác trừ khi rạp hủy suất."
+                )
+            )
         }
     }
 
-    private class FakeMovieRepository(private val movies: List<Movie>) : MovieRepository {
+    private class FakeMovieRepository(
+        private val movies: List<Movie>,
+        private val catalog: List<Movie> = movies
+    ) : MovieRepository {
+        val keywords = mutableListOf<String>()
+
         override fun getMovies(
             q: String?,
             status: String?,
             genreId: Long?,
             page: Int,
             size: Int
-        ): Flow<Resource<List<Movie>>> = flowOf(Resource.Success(if (page == 0) movies else emptyList()))
+        ): Flow<Resource<List<Movie>>> {
+            if (q != null) keywords += q
+            val result = when {
+                page != 0 -> emptyList()
+                q == null -> movies
+                else -> catalog.filter { it.title.contains(q, ignoreCase = true) }
+            }
+            return flowOf(Resource.Success(result))
+        }
 
         override fun getMovieDetail(movieId: Long): Flow<Resource<Movie>> =
             flowOf(Resource.Success(movies.first { it.movieId == movieId }))
@@ -144,6 +184,164 @@ class AiRepositorySearchCriteriaTest {
                 val value = URLDecoder.decode(part.substringAfter("="), StandardCharsets.UTF_8.name())
                 key to value
             }
+    }
+
+    @Test
+    fun conversationalReviewsRequestTheRightMovieWithoutSearchingShowtimes() = runBlocking {
+        val panda = sampleMovie.copy(movieId = 2L, title = "Kung Fu Panda 4")
+        val deadpool = sampleMovie.copy(movieId = 3L, title = "Deadpool và Wolverine")
+        val movies = FakeMovieRepository(listOf(sampleMovie), listOf(panda, deadpool))
+        val api = FakeAiApi { error("Không tìm suất chiếu khi hỏi review") }
+        val showtimes = FakeShowtimeRepository(emptyList())
+        val repo = AiRepositoryImpl(api, movies, FakeCinemaRepository(emptyList()), showtimes)
+        val cases = mapOf(
+            "review bo kung fu panda di ban" to panda,
+            "review giúp tui phim deadpool với" to deadpool,
+            "review con phim deadpool đi" to deadpool,
+            "cho mình xin review kung fu panda nha" to panda,
+            "phim deadpool có hay không bạn" to deadpool
+        )
+
+        for ((query, expected) in cases) {
+            val result = repo.askAssistant(query).toList().last()
+            val message = (result as Resource.Success).data
+            assertEquals(query, AiIntentType.REVIEW_SUMMARY, message.intentType)
+            assertEquals(query, expected.title, message.reviewSummary?.movieTitle)
+        }
+        assertEquals(listOf("kung fu panda", "deadpool", "deadpool", "kung fu panda", "deadpool"), movies.keywords)
+        assertEquals(cases.values.map { it.movieId }, api.summaryRequests)
+        assertTrue(api.searchRequests.isEmpty())
+        assertTrue(showtimes.requestedDates.isEmpty())
+    }
+
+    @Test
+    fun conversationalReviewAsksWhichPandaAndKeepsExplicitPartNumber() = runBlocking {
+        val third = sampleMovie.copy(movieId = 3L, title = "Kung Fu Panda 3")
+        val fourth = sampleMovie.copy(movieId = 4L, title = "Kung Fu Panda 4")
+        val movies = FakeMovieRepository(listOf(sampleMovie, fourth), listOf(third, fourth))
+        val api = FakeAiApi { error("Không tìm suất chiếu khi hỏi review") }
+        val repo = AiRepositoryImpl(api, movies, FakeCinemaRepository(emptyList()), FakeShowtimeRepository(emptyList()))
+
+        val result = repo.askAssistant("review bo kung fu panda di ban").toList().last()
+        val message = (result as Resource.Success).data
+        assertEquals(AiIntentType.CLARIFICATION, message.intentType)
+        assertEquals(setOf("Review: Kung Fu Panda 3", "Review: Kung Fu Panda 4"),
+            message.clarificationOptions.map { it.label }.toSet())
+        assertTrue(api.summaryRequests.isEmpty())
+
+        repo.askAssistant("Review bộ Kung Fu Panda 4 đi bạn").toList()
+        assertEquals(listOf(fourth.movieId), api.summaryRequests)
+    }
+
+    @Test
+    fun reviewPreservesWordsThatBelongToCatalogTitles() = runBlocking {
+        val titles = listOf("Bố Già", "Già", "Bộ Tứ Báo Thủ", "Tứ Báo Thủ", "Về Nhà Đi Con", "Đường Về Nhà", "Đường Về")
+        val catalog = titles.mapIndexed { i, title -> sampleMovie.copy(movieId = i.toLong() + 1, title = title) }
+        val api = FakeAiApi { error("Không tìm suất chiếu khi hỏi review") }
+        val repo = AiRepositoryImpl(api, FakeMovieRepository(catalog),
+            FakeCinemaRepository(emptyList()), FakeShowtimeRepository(emptyList()))
+
+        repo.askAssistant("review bo gia di ban").toList()
+        repo.askAssistant("review bộ tứ báo thủ đi").toList()
+        repo.askAssistant("review Về Nhà Đi Con với").toList()
+        repo.askAssistant("review duong ve nha").toList()
+        repo.askAssistant("review bộ Đường Về Nhà đi bạn").toList()
+        assertEquals(listOf(1L, 3L, 5L, 6L, 6L), api.summaryRequests)
+    }
+
+    @Test
+    fun unknownPartDoesNotFallBackToPreviousMovieOrAnotherPart() = runBlocking {
+        val panda = sampleMovie.copy(movieId = 4L, title = "Kung Fu Panda 4")
+        val api = FakeAiApi { error("Không tìm suất chiếu khi hỏi review") }
+        val repo = AiRepositoryImpl(api, FakeMovieRepository(listOf(panda)),
+            FakeCinemaRepository(emptyList()), FakeShowtimeRepository(emptyList()))
+        val previous = AiExtractedCriteria(movieTitle = panda.title)
+
+        val result = repo.askAssistant("review bo kung fu panda 5 di ban", previous).toList().last()
+        val message = (result as Resource.Success).data
+        assertEquals(AiIntentType.CLARIFICATION, message.intentType)
+        assertTrue(message.content.contains("“kung fu panda 5”"))
+        assertTrue(api.summaryRequests.isEmpty())
+    }
+
+    @Test
+    fun reviewSummaryResolvesPartialTitleOutsideFirstPageWithoutSearchingShowtimes() = runBlocking {
+        val deadpool = sampleMovie.copy(movieId = 42L, title = "Deadpool và Wolverine")
+        val movies = FakeMovieRepository(listOf(sampleMovie), listOf(sampleMovie, deadpool))
+        val api = FakeAiApi { ApiResponseDto(data = AiSearchCriteriaResponseDto()) }
+        val repo = AiRepositoryImpl(api, movies, FakeCinemaRepository(emptyList()), FakeShowtimeRepository(emptyList()))
+
+        val result = repo.askAssistant("tóm tắt đánh giá phim deadpool").toList().last()
+
+        assertEquals(listOf("deadpool"), movies.keywords)
+        assertTrue(api.searchRequests.isEmpty())
+        assertEquals(listOf(42L), api.summaryRequests)
+        val message = (result as Resource.Success).data
+        assertEquals(AiIntentType.REVIEW_SUMMARY, message.intentType)
+        assertEquals(deadpool.title, message.reviewSummary?.movieTitle)
+    }
+
+    @Test
+    fun reviewUsesUniquePartialTitleInCacheEvenWhileWaitingForTime() = runBlocking {
+        val deadpool = sampleMovie.copy(movieId = 42L, title = "Deadpool và Wolverine")
+        val movies = FakeMovieRepository(listOf(sampleMovie, deadpool), catalog = emptyList())
+        val api = FakeAiApi { error("Không gọi API tìm kiếm khi hỏi review") }
+        val repo = AiRepositoryImpl(api, movies, FakeCinemaRepository(emptyList()), FakeShowtimeRepository(emptyList()))
+        val previous = AiExtractedCriteria(movieTitle = sampleMovie.title, requiresClarification = true)
+
+        val result = repo.askAssistant("Tóm tắt đánh giá phim Deadpool giúp tôi", previous).toList().last()
+        assertEquals(AiIntentType.REVIEW_SUMMARY, (result as Resource.Success).data.intentType)
+        assertEquals(listOf(42L), api.summaryRequests)
+        assertTrue(api.searchRequests.isEmpty())
+    }
+
+    @Test
+    fun ambiguousReviewAsksForMatchingFilmsOnlyAndAcceptsSelection() = runBlocking {
+        val first = sampleMovie.copy(movieId = 42L, title = "Deadpool và Wolverine")
+        val second = sampleMovie.copy(movieId = 43L, title = "Deadpool 2")
+        val movies = FakeMovieRepository(listOf(sampleMovie, first), listOf(first, second))
+        val api = FakeAiApi { error("Không gọi API tìm kiếm khi hỏi review") }
+        val repo = AiRepositoryImpl(api, movies, FakeCinemaRepository(emptyList()), FakeShowtimeRepository(emptyList()))
+
+        val result = repo.askAssistant("Tóm tắt đánh giá phim Deadpool").toList().last()
+        val message = (result as Resource.Success).data
+        assertEquals(AiIntentType.CLARIFICATION, message.intentType)
+        assertEquals(setOf("Review: ${first.title}", "Review: ${second.title}"),
+            message.clarificationOptions.map { it.label }.toSet())
+        assertTrue(api.summaryRequests.isEmpty())
+
+        val choice = message.clarificationOptions.single { it.label.endsWith(second.title) }
+        repo.askAssistant(choice.queryToSend).toList()
+        assertEquals(listOf(second.movieId), api.summaryRequests)
+    }
+
+    @Test
+    fun previousMovieOnlyAppliesWhenReviewDoesNotNameANewTitle() = runBlocking {
+        val api = FakeAiApi { error("Không gọi API tìm kiếm khi hỏi review") }
+        val repo = AiRepositoryImpl(api, FakeMovieRepository(listOf(sampleMovie)),
+            FakeCinemaRepository(emptyList()), FakeShowtimeRepository(emptyList()))
+        val previous = AiExtractedCriteria(movieTitle = sampleMovie.title)
+
+        val unknown = repo.askAssistant("Tóm tắt đánh giá phim Deadpool", previous).toList().last()
+        val missing = repo.askAssistant("Tóm tắt đánh giá phim").toList().last()
+        assertEquals(AiIntentType.CLARIFICATION, (unknown as Resource.Success).data.intentType)
+        assertEquals(AiIntentType.CLARIFICATION, (missing as Resource.Success).data.intentType)
+        assertTrue(api.summaryRequests.isEmpty())
+
+        repo.askAssistant("Tóm tắt đánh giá phim này", previous).toList()
+        assertEquals(listOf(sampleMovie.movieId), api.summaryRequests)
+    }
+
+    @Test
+    fun simpleDeadpoolSearchStillExtractsFilters() = runBlocking {
+        val deadpool = sampleMovie.copy(movieId = 42L, title = "Deadpool và Wolverine")
+        val api = FakeAiApi { ApiResponseDto(data = AiSearchCriteriaResponseDto(movieTitle = deadpool.title)) }
+        val repo = AiRepositoryImpl(api, FakeMovieRepository(listOf(deadpool)),
+            FakeCinemaRepository(emptyList()), FakeShowtimeRepository(emptyList()))
+        val result = repo.askAssistant("Tìm phim Deadpool").toList().last()
+        assertEquals(AiIntentType.SEARCH_SHOWTIME_OR_MOVIE, (result as Resource.Success).data.intentType)
+        assertEquals(listOf("Tìm phim Deadpool"), api.searchRequests)
+        assertTrue(api.summaryRequests.isEmpty())
     }
 
     @Test
@@ -570,5 +768,407 @@ class AiRepositorySearchCriteriaTest {
         val matchedIds = msg.suggestedMovies.flatMap { it.matchedCinemas }.flatMap { it.showtimes }.map { it.showtimeId }
         assertFalse(matchedIds.contains(501L))
         assertTrue(matchedIds.contains(502L))
+    }
+
+    @Test
+    fun duneSearchDoesNotExtractFakeCityAndFindsNextUpcomingShowtime() = runBlocking {
+        val dune = sampleMovie.copy(movieId = 4L, title = "Hành Tinh Cát: Phần Hai")
+        val nextShowtime = buildShowtime(601L, "2026-12-24T19:00:00", "2026-12-24T21:47:00").copy(
+            movieId = dune.movieId,
+            movieTitle = dune.title
+        )
+        val now = LocalDateTime.of(2026, 12, 23, 15, 0)
+
+        // 1. Gemini trả intent SEARCH, movieTitle = "hanh tinh cat", location = null
+        val remoteRepo = AiRepositoryImpl(
+            aiApi = FakeAiApi {
+                ApiResponseDto(
+                    status = 200,
+                    data = AiSearchCriteriaResponseDto(
+                        intent = "SEARCH",
+                        movieTitle = "hanh tinh cat",
+                        location = null
+                    )
+                )
+            },
+            movieRepository = FakeMovieRepository(listOf(dune)),
+            cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
+            showtimeRepository = FakeShowtimeRepository(listOf(nextShowtime)),
+            nowProvider = { now }
+        )
+        val remoteMsg = remoteRepo.askAssistant("tim phim hanh tinh cat")
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals(AiIntentType.SEARCH_SHOWTIME_OR_MOVIE, remoteMsg.intentType)
+        assertEquals("", remoteMsg.extractedCriteria?.city)
+        assertEquals(LocationFilterMode.NONE, remoteMsg.extractedCriteria?.locationMode)
+        assertEquals(dune.title, remoteMsg.extractedCriteria?.movieTitle)
+        assertTrue(remoteMsg.matchedCinemasOnly.isEmpty())
+        assertTrue(remoteMsg.content.contains("19:00"))
+        assertTrue(remoteMsg.content.contains("24/12"))
+        assertTrue(remoteMsg.clarificationOptions.any { it.label == "Xem lịch ngày 24/12" })
+
+        // 2. Fallback offline khi Gemini lỗi vẫn không sinh khu vực "Cat"
+        val fallbackRepo = AiRepositoryImpl(
+            aiApi = FakeAiApi { throw RuntimeException("Gemini offline") },
+            movieRepository = FakeMovieRepository(listOf(dune)),
+            cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
+            showtimeRepository = FakeShowtimeRepository(listOf(nextShowtime)),
+            nowProvider = { now }
+        )
+        val fallbackMsg = fallbackRepo.askAssistant("tim phim hanh tinh cat")
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals("", fallbackMsg.extractedCriteria?.city)
+        assertEquals(LocationFilterMode.NONE, fallbackMsg.extractedCriteria?.locationMode)
+        assertEquals(dune.title, fallbackMsg.extractedCriteria?.movieTitle)
+        assertTrue(fallbackMsg.matchedCinemasOnly.isEmpty())
+        assertTrue(fallbackMsg.content.contains("19:00"))
+        assertTrue(fallbackMsg.content.contains("24/12"))
+        assertTrue(fallbackMsg.clarificationOptions.any { it.label == "Xem lịch ngày 24/12" })
+    }
+
+    @Test
+    fun followUpAnyDateUsesPreviousMovieAndHandlesEmptyOrUpcomingShowtimes() = runBlocking {
+        val panda = sampleMovie.copy(movieId = 2L, title = "Kung Fu Panda 4")
+        val dune = sampleMovie.copy(movieId = 4L, title = "Hành Tinh Cát: Phần Hai")
+        val duneShowtime = buildShowtime(701L, "2026-12-24T19:00:00", "2026-12-24T21:47:00").copy(
+            movieId = dune.movieId,
+            movieTitle = dune.title
+        )
+        val now = LocalDateTime.of(2026, 12, 23, 15, 0)
+        val query = "kiem suat chieu cua Bo nay di, không phan biet ngay"
+
+        // 1. Gemini usePreviousMovie=true, anyDate=true cho phim không còn suất (Kung Fu Panda 4)
+        val pandaShowtimeRepo = FakeShowtimeRepository(emptyList())
+        val pandaRepo = AiRepositoryImpl(
+            aiApi = FakeAiApi {
+                ApiResponseDto(
+                    status = 200,
+                    data = AiSearchCriteriaResponseDto(
+                        intent = "SEARCH",
+                        usePreviousMovie = true,
+                        anyDate = true
+                    )
+                )
+            },
+            movieRepository = FakeMovieRepository(listOf(panda, dune)),
+            cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
+            showtimeRepository = pandaShowtimeRepo,
+            nowProvider = { now }
+        )
+        val pandaMsg = pandaRepo.askAssistant(query, AiExtractedCriteria(movieTitle = panda.title, date = "2026-12-23"))
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals(panda.title, pandaMsg.extractedCriteria?.movieTitle)
+        assertEquals(null, pandaMsg.extractedCriteria?.date)
+        assertTrue(pandaMsg.extractedCriteria?.anyDate == true)
+        assertEquals("Mọi ngày sắp tới", pandaMsg.extractedCriteria?.dateLabel)
+        assertTrue(pandaShowtimeRepo.requestedDates.contains(null))
+        assertTrue(pandaMsg.matchedCinemasOnly.isEmpty())
+        assertTrue(pandaMsg.content.contains("chưa có lịch chiếu sắp tới"))
+
+        // 2. Fallback offline cho phim có suất chiếu 24/12 (Hành Tinh Cát: Phần Hai)
+        val duneShowtimeRepo = FakeShowtimeRepository(listOf(duneShowtime))
+        val duneRepo = AiRepositoryImpl(
+            aiApi = FakeAiApi { throw RuntimeException("Quota exceeded") },
+            movieRepository = FakeMovieRepository(listOf(panda, dune)),
+            cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
+            showtimeRepository = duneShowtimeRepo,
+            nowProvider = { now }
+        )
+        val duneMsg = duneRepo.askAssistant(query, AiExtractedCriteria(movieTitle = dune.title, date = "2026-12-23"))
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals(dune.title, duneMsg.extractedCriteria?.movieTitle)
+        assertEquals(null, duneMsg.extractedCriteria?.date)
+        assertTrue(duneMsg.extractedCriteria?.anyDate == true)
+        assertTrue(duneShowtimeRepo.requestedDates.contains(null))
+        val showtimeIds = duneMsg.suggestedMovies.flatMap { it.matchedCinemas }.flatMap { it.showtimes }.map { it.showtimeId }
+        assertEquals(listOf(701L), showtimeIds)
+    }
+
+    @Test
+    fun usePreviousMovieWithoutContextAsksForClarification() = runBlocking {
+        val repo = AiRepositoryImpl(
+            aiApi = FakeAiApi {
+                ApiResponseDto(
+                    status = 200,
+                    data = AiSearchCriteriaResponseDto(
+                        intent = "SEARCH",
+                        usePreviousMovie = true,
+                        anyDate = true
+                    )
+                )
+            },
+            movieRepository = FakeMovieRepository(listOf(sampleMovie)),
+            cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
+            showtimeRepository = FakeShowtimeRepository(emptyList())
+        )
+        val msg = repo.askAssistant("kiem suat chieu cua Bo nay di, không phan biet ngay", previousCriteria = null)
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals(AiIntentType.CLARIFICATION, msg.intentType)
+        assertTrue(msg.clarificationOptions.isNotEmpty())
+    }
+
+    @Test
+    fun aiFirstRouterRoutesNaturalReviewFaqAndUnsupportedIntents() = runBlocking {
+        val dune = sampleMovie.copy(movieId = 4L, title = "Hành Tinh Cát: Phần Hai")
+        val showtimes = FakeShowtimeRepository(emptyList())
+
+        // 1. REVIEW_SUMMARY với usePreviousMovie = true
+        val reviewPrevApi = FakeAiApi {
+            ApiResponseDto(
+                status = 200,
+                data = AiSearchCriteriaResponseDto(intent = "REVIEW_SUMMARY", usePreviousMovie = true)
+            )
+        }
+        val reviewPrevRepo = AiRepositoryImpl(reviewPrevApi, FakeMovieRepository(listOf(dune)), FakeCinemaRepository(emptyList()), showtimes)
+        val reviewPrevMsg = reviewPrevRepo.askAssistant("phim nay coi dang tien khong", AiExtractedCriteria(movieTitle = dune.title))
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals(AiIntentType.REVIEW_SUMMARY, reviewPrevMsg.intentType)
+        assertEquals(listOf(dune.movieId), reviewPrevApi.summaryRequests)
+
+        // 2. REVIEW_SUMMARY với movieTitle chưa khớp regex review local
+        val reviewTitleApi = FakeAiApi {
+            ApiResponseDto(
+                status = 200,
+                data = AiSearchCriteriaResponseDto(intent = "REVIEW_SUMMARY", movieTitle = "hanh tinh cat")
+            )
+        }
+        val reviewTitleRepo = AiRepositoryImpl(reviewTitleApi, FakeMovieRepository(listOf(dune)), FakeCinemaRepository(emptyList()), showtimes)
+        val reviewTitleMsg = reviewTitleRepo.askAssistant("co nen di xem hanh tinh cat khong")
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals(AiIntentType.REVIEW_SUMMARY, reviewTitleMsg.intentType)
+        assertEquals(listOf(dune.movieId), reviewTitleApi.summaryRequests)
+
+        // 3. FAQ_POLICY không chứa từ khóa FAQ cứng ở local
+        val faqApi = FakeAiApi {
+            ApiResponseDto(
+                status = 200,
+                data = AiSearchCriteriaResponseDto(intent = "FAQ_POLICY")
+            )
+        }
+        val faqRepo = AiRepositoryImpl(faqApi, FakeMovieRepository(listOf(dune)), FakeCinemaRepository(emptyList()), showtimes)
+        val faqQuery = "mình mua nhầm suất rồi có xin đổi sang giờ khác được không"
+        val faqMsg = faqRepo.askAssistant(faqQuery)
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals(AiIntentType.FAQ_POLICY, faqMsg.intentType)
+        assertEquals(listOf(faqQuery), faqApi.faqRequests)
+
+        // 4. UNSUPPORTED không truy vấn suất chiếu
+        val unsupportedApi = FakeAiApi {
+            ApiResponseDto(
+                status = 200,
+                data = AiSearchCriteriaResponseDto(intent = "UNSUPPORTED")
+            )
+        }
+        val unsupportedShowtimes = FakeShowtimeRepository(emptyList())
+        val unsupportedRepo = AiRepositoryImpl(unsupportedApi, FakeMovieRepository(listOf(dune)), FakeCinemaRepository(emptyList()), unsupportedShowtimes)
+        val unsupportedMsg = unsupportedRepo.askAssistant("tôi muốn nấu cơm")
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals(AiIntentType.GREETING_HELP, unsupportedMsg.intentType)
+        assertTrue(unsupportedShowtimes.requestedDates.isEmpty())
+    }
+
+    @Test
+    fun mergeRemoteAndLocalCriteriaDoesNotLetLocalCityPolluteGeminiResult() {
+        val repo = AiRepositoryImpl(
+            aiApi = FakeAiApi { ApiResponseDto(data = AiSearchCriteriaResponseDto()) },
+            movieRepository = FakeMovieRepository(listOf(sampleMovie)),
+            cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
+            showtimeRepository = FakeShowtimeRepository(emptyList())
+        )
+        val remote = AiExtractedCriteria(
+            movieTitle = "hanh tinh cat",
+            locationMode = LocationFilterMode.NONE,
+            city = "",
+            remoteIntent = AiRemoteIntent.SEARCH
+        )
+        val local = AiExtractedCriteria(
+            movieTitle = "hanh tinh cat",
+            locationMode = LocationFilterMode.PROVINCE,
+            city = "Cat",
+            locationLabel = "Khu vực: Cat"
+        )
+        val merged = repo.mergeRemoteAndLocalCriteria(remote, local)
+        assertEquals("", merged.city)
+        assertEquals(LocationFilterMode.NONE, merged.locationMode)
+        assertEquals(null, merged.locationLabel)
+    }
+
+    @Test
+    fun generalUpcomingMoviesQueryDoesNotInheritPreviousMovie() = runBlocking {
+        val panda = sampleMovie.copy(movieId = 2L, title = "Kung Fu Panda 4")
+        val dune = sampleMovie.copy(movieId = 4L, title = "Hành Tinh Cát: Phần Hai")
+        val duneShowtime = buildShowtime(801L, "2026-12-24T19:00:00", "2026-12-24T21:47:00").copy(
+            movieId = dune.movieId,
+            movieTitle = dune.title
+        )
+        val repo = AiRepositoryImpl(
+            aiApi = FakeAiApi {
+                ApiResponseDto(
+                    status = 200,
+                    data = AiSearchCriteriaResponseDto(
+                        intent = "SEARCH",
+                        anyDate = true
+                    )
+                )
+            },
+            movieRepository = FakeMovieRepository(listOf(panda, dune)),
+            cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
+            showtimeRepository = FakeShowtimeRepository(listOf(duneShowtime)),
+            nowProvider = { LocalDateTime.of(2026, 12, 23, 15, 0) }
+        )
+        val msg = repo.askAssistant(
+            "Có phim gì đang có suất chiếu sắp tới?",
+            previousCriteria = AiExtractedCriteria(movieTitle = panda.title, date = "2026-12-23")
+        ).toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals(null, msg.extractedCriteria?.movieTitle)
+        assertEquals(listOf(dune.movieId), msg.suggestedMovies.map { it.movie.movieId })
+    }
+
+    @Test
+    fun exactTimeRangeMatchesCrossMidnightWhenTargetDateIsNull() {
+        val overnight = ExactTimeRangeFilter(
+            from = "22:00",
+            to = "01:00",
+            startDayOffset = 0,
+            endDayOffset = 1,
+            startInclusive = true,
+            endInclusive = true
+        )
+        assertTrue(overnight.matches("2026-12-24T23:00:00", null))
+        assertTrue(overnight.matches("2026-12-25T00:30:00", null))
+        assertFalse(overnight.matches("2026-12-24T19:00:00", null))
+    }
+
+    @Test
+    fun reviewSummaryPreservesSameMovieFiltersDoesNotPinNewMovieToTodayAndRespectsWordBoundaries() = runBlocking {
+        val deadpool = sampleMovie.copy(movieId = 42L, title = "Deadpool và Wolverine")
+        val catwoman = sampleMovie.copy(movieId = 99L, title = "Catwoman")
+        val api = FakeAiApi {
+            ApiResponseDto(
+                status = 200,
+                data = AiSearchCriteriaResponseDto(intent = "REVIEW_SUMMARY", movieTitle = "Deadpool")
+            )
+        }
+        val repo = AiRepositoryImpl(
+            aiApi = api,
+            movieRepository = FakeMovieRepository(listOf(deadpool, catwoman)),
+            cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
+            showtimeRepository = FakeShowtimeRepository(emptyList()),
+            nowProvider = { LocalDateTime.of(2026, 12, 23, 15, 0) }
+        )
+
+        // 1. Khi hỏi review phim mới, không ép cứng date = hôm nay vào extractedCriteria
+        val freshReview = repo.askAssistant("Phim Deadpool được review thế nào?")
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals(AiIntentType.REVIEW_SUMMARY, freshReview.intentType)
+        assertEquals(deadpool.title, freshReview.extractedCriteria?.movieTitle)
+        assertEquals(null, freshReview.extractedCriteria?.date)
+        assertTrue("Fast-path phải xử lý trực tiếp câu review tự nhiên", api.searchRequests.isEmpty())
+
+        // 2. Khi đang có bộ lọc ngày mai / buổi tối / CGV của cùng bộ phim rồi hỏi tiếp review, giữ nguyên bộ lọc cũ
+        val prevFilters = AiExtractedCriteria(
+            movieTitle = deadpool.title,
+            date = "2026-12-24",
+            dateLabel = "Ngày mai (24/12)",
+            timeSlot = TimeSlotFilter.SLOT_17_21,
+            brand = "CGV"
+        )
+        val sameMovieReview = repo.askAssistant("Phim này có hay không?", prevFilters)
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals(AiIntentType.REVIEW_SUMMARY, sameMovieReview.intentType)
+        assertEquals("2026-12-24", sameMovieReview.extractedCriteria?.date)
+        assertEquals(TimeSlotFilter.SLOT_17_21, sameMovieReview.extractedCriteria?.timeSlot)
+        assertEquals("CGV", sameMovieReview.extractedCriteria?.brand)
+
+        // 3. Tên phim ngắn < 4 ký tự ("Cát" -> "cat") không được khớp nhầm chuỗi con vào "Catwoman"
+        val offlineRepo = AiRepositoryImpl(
+            aiApi = FakeAiApi { throw RuntimeException("Offline") },
+            movieRepository = FakeMovieRepository(listOf(deadpool, catwoman)),
+            cinemaRepository = FakeCinemaRepository(emptyList()),
+            showtimeRepository = FakeShowtimeRepository(emptyList())
+        )
+        val shortTitleMsg = offlineRepo.askAssistant("Review phim Cát")
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals(AiIntentType.CLARIFICATION, shortTitleMsg.intentType)
+
+        // 4. Câu khẩu ngữ phức tạp mà local fast-path chưa tìm thấy phim sẽ fallback sang Gemini để lấy tên chuẩn
+        val colloquialMsg = repo.askAssistant("Review cái phim siêu anh hùng có ông Deadpool mặc đồ đỏ đi bạn")
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals(AiIntentType.REVIEW_SUMMARY, colloquialMsg.intentType)
+        assertEquals(deadpool.title, colloquialMsg.reviewSummary?.movieTitle)
+        assertEquals(1, api.searchRequests.size)
+    }
+
+    @Test
+    fun reusesPrefetchedRemoteSearchResponsePreservesPrivacyErrorAndGuardsShortTitlesInSearch() = runBlocking {
+        val deadpool = sampleMovie.copy(movieId = 42L, title = "Deadpool và Wolverine")
+        val catwoman = sampleMovie.copy(movieId = 99L, title = "Catwoman")
+
+        // 1. Fast-path review không khớp -> Gemini trả SEARCH -> tái sử dụng response, chỉ gọi Gemini đúng 1 lần
+        val searchFallbackApi = FakeAiApi {
+            ApiResponseDto(
+                status = 200,
+                data = AiSearchCriteriaResponseDto(
+                    intent = "SEARCH",
+                    movieTitle = "Deadpool"
+                )
+            )
+        }
+        val searchRepo = AiRepositoryImpl(
+            aiApi = searchFallbackApi,
+            movieRepository = FakeMovieRepository(listOf(deadpool, catwoman)),
+            cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
+            showtimeRepository = FakeShowtimeRepository(emptyList()),
+            nowProvider = { LocalDateTime.of(2026, 12, 23, 15, 0) }
+        )
+        val searchMsg = searchRepo.askAssistant("Review lịch chiếu Deadpool tối nay ở CGV")
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals(AiIntentType.SEARCH_SHOWTIME_OR_MOVIE, searchMsg.intentType)
+        assertEquals(deadpool.title, searchMsg.extractedCriteria?.movieTitle)
+        assertEquals(1, searchFallbackApi.searchRequests.size)
+
+        // 2. Fast-path review không khớp -> backend trả HTTP 400 thông tin cá nhân -> giữ nguyên cảnh báo privacy
+        val privacyMessage = "Vui lòng bỏ thông tin cá nhân, địa chỉ riêng và thông tin bí mật khỏi câu tìm kiếm."
+        val privacyApi = FakeAiApi {
+            ApiResponseDto(
+                success = false,
+                status = 400,
+                message = privacyMessage,
+                data = null
+            )
+        }
+        val privacyRepo = AiRepositoryImpl(
+            aiApi = privacyApi,
+            movieRepository = FakeMovieRepository(listOf(deadpool, catwoman)),
+            cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
+            showtimeRepository = FakeShowtimeRepository(emptyList())
+        )
+        val privacyMsg = privacyRepo.askAssistant("Review phim cho 0901234567")
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals(AiIntentType.GREETING_HELP, privacyMsg.intentType)
+        assertEquals(privacyMessage, privacyMsg.content)
+        assertEquals(1, privacyApi.searchRequests.size)
+
+        // 3. Tìm kiếm tên phim ngắn "Cát" (< 4 ký tự) không được khớp nhầm chuỗi con vào "Catwoman"
+        val shortSearchApi = FakeAiApi {
+            ApiResponseDto(
+                status = 200,
+                data = AiSearchCriteriaResponseDto(
+                    intent = "SEARCH",
+                    movieTitle = "Cát"
+                )
+            )
+        }
+        val shortSearchRepo = AiRepositoryImpl(
+            aiApi = shortSearchApi,
+            movieRepository = FakeMovieRepository(listOf(deadpool, catwoman)),
+            cinemaRepository = FakeCinemaRepository(listOf(sampleCinema)),
+            showtimeRepository = FakeShowtimeRepository(emptyList()),
+            nowProvider = { LocalDateTime.of(2026, 12, 23, 15, 0) }
+        )
+        val shortSearchMsg = shortSearchRepo.askAssistant("Tìm phim Cát")
+            .toList().filterIsInstance<Resource.Success<*>>().last().data as AiMessage
+        assertEquals("Cát", shortSearchMsg.extractedCriteria?.movieTitle)
+        assertTrue(shortSearchMsg.suggestedMovies.isEmpty())
     }
 }

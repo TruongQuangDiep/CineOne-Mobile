@@ -64,6 +64,7 @@ import com.example.cineone.core.util.LocationUtils
 import com.example.cineone.domain.model.AiClarificationOption
 import com.example.cineone.domain.model.AiExtractedCriteria
 import com.example.cineone.domain.model.AiFaqSource
+import com.example.cineone.domain.model.AiIntentType
 import com.example.cineone.domain.model.AiMatchedCinemaShowtime
 import com.example.cineone.domain.model.AiMessage
 import com.example.cineone.domain.model.AiReviewSummary
@@ -76,6 +77,7 @@ import com.example.cineone.ui.movie.SearchCategoryTab
 import com.example.cineone.ui.movie.normalizeAgeBadge
 import com.example.cineone.ui.showtime.formatTime
 import com.example.cineone.ui.theme.*
+import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -283,7 +285,11 @@ fun AssistantScreen(
                                     Screen.Showtime.createRoute(
                                         movieId = card.movie.movieId,
                                         movieTitle = card.movie.title,
-                                        date = c.date.orEmpty(),
+                                        date = c.date?.takeIf { it.isNotBlank() }
+                                            ?: card.matchedCinemas.flatMap { it.showtimes }
+                                                .minByOrNull { it.startTime }
+                                                ?.startTime?.take(10)
+                                                .orEmpty(),
                                         timeSlot = c.timeSlot.name,
                                         locationMode = c.locationMode.name,
                                         city = c.city,
@@ -937,7 +943,7 @@ private fun UserChatBubble(message: AiMessage) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AssistantChatBubble(
+internal fun AssistantChatBubble(
     message: AiMessage,
     onOptionClick: (AiClarificationOption) -> Unit,
     onMovieDetailClick: (Long) -> Unit,
@@ -1013,7 +1019,9 @@ private fun AssistantChatBubble(
                 // Hiển thị các tiêu chí lọc đã bóc tách & nút điều hướng giữ bộ lọc sang màn Tìm kiếm
                 val criteria = message.extractedCriteria
                 val filterTags = criteria?.activeFilterTags().orEmpty()
-                if (criteria != null && filterTags.isNotEmpty() && !criteria.requiresClarification) {
+                if (message.intentType == AiIntentType.SEARCH_SHOWTIME_OR_MOVIE &&
+                    criteria != null && filterTags.isNotEmpty() && !criteria.requiresClarification
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1519,8 +1527,18 @@ private fun SuggestedMovieChatCard(
                                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
+                                            val showtimeChipText = if (card.appliedCriteria.anyDate || card.appliedCriteria.date.isNullOrBlank()) {
+                                                val parsed = DateTimeUtils.parseShowtimeStartDateTime(st.startTime)
+                                                if (parsed != null) {
+                                                    parsed.format(DateTimeFormatter.ofPattern("dd/MM • HH:mm"))
+                                                } else {
+                                                    formatTime(st.startTime)
+                                                }
+                                            } else {
+                                                formatTime(st.startTime)
+                                            }
                                             Text(
-                                                text = formatTime(st.startTime),
+                                                text = showtimeChipText,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = CineTextWhite

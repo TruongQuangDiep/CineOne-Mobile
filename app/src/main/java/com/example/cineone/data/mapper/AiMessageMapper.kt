@@ -12,6 +12,7 @@ import com.example.cineone.data.dto.ai.ReviewSummaryResponseDto
 import com.example.cineone.domain.model.AiExtractedCriteria
 import com.example.cineone.domain.model.AiFaqSource
 import com.example.cineone.domain.model.AiMessage
+import com.example.cineone.domain.model.AiRemoteIntent
 import com.example.cineone.domain.model.AiReviewSummary
 import com.example.cineone.domain.model.AiSender
 import com.example.cineone.domain.model.Movie
@@ -94,12 +95,26 @@ object AiMessageMapper {
         } else {
             ""
         }
-        val dateLabel = dto.date?.takeIf { it.isNotBlank() }?.let { DateTimeUtils.formatReleaseDate(it) }
+        val locationLabel = when (locMode) {
+            LocationFilterMode.CURRENT_LOCATION -> "Gần vị trí hiện tại"
+            LocationFilterMode.HOME_LOCATION -> "Gần vị trí nhà tôi"
+            LocationFilterMode.PROVINCE -> city.takeIf { it.isNotBlank() }?.let { "Khu vực: $it" }
+            LocationFilterMode.NONE -> null
+        }
+        val resolvedDate = if (dto.anyDate) null else dto.date?.trim()?.ifBlank { null }
+        val dateLabel = if (dto.anyDate) {
+            "Mọi ngày sắp tới"
+        } else {
+            resolvedDate?.let { DateTimeUtils.formatReleaseDate(it) }
+        }
+        val remoteIntent = dto.intent?.trim()?.uppercase()?.let { code ->
+            AiRemoteIntent.entries.firstOrNull { it.name == code }
+        }
         val timeLabel = exactFilter.displayLabel() ?: if (slot != TimeSlotFilter.ALL) slot.label else null
         return AiExtractedCriteria(
             movieTitle = dto.movieTitle?.trim()?.ifBlank { null },
             genre = dto.genre?.trim()?.ifBlank { null },
-            date = dto.date?.trim()?.ifBlank { null },
+            date = resolvedDate,
             dateLabel = dateLabel,
             timeSlot = slot,
             timeFrom = timeFrom,
@@ -111,10 +126,14 @@ object AiMessageMapper {
             timeRangeLabel = timeLabel,
             locationMode = locMode,
             city = city,
+            locationLabel = locationLabel,
             brand = dto.brand?.trim().orEmpty(),
             cinemaName = dto.cinema?.trim().orEmpty(),
             requiresClarification = dto.requiresClarification,
-            clarificationQuestion = dto.clarificationQuestion?.trim()?.ifBlank { null }
+            clarificationQuestion = dto.clarificationQuestion?.trim()?.ifBlank { null },
+            usePreviousMovie = dto.usePreviousMovie,
+            anyDate = dto.anyDate,
+            remoteIntent = remoteIntent
         )
     }
 
