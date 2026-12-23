@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+internal fun isValidPhoneOtp(code: String): Boolean = code.length == 6 && code.all { it in '0'..'9' }
+
 data class BookingUiState(
     val isLoading: Boolean = false,
     val showtimeId: Long = 0L,
@@ -34,6 +36,7 @@ data class BookingUiState(
     val voucherCodeInput: String = "",
     val discountAmount: Long = 0L,
     val createdBooking: Booking? = null,
+    val requiresPhoneVerification: Boolean = false,
     val errorMessage: String? = null,
     val voucherMessage: String? = null
 ) {
@@ -186,7 +189,11 @@ class BookingViewModel(
                         res.data?.let { onSuccess(it) }
                     }
                     is Resource.Error -> {
-                        _uiState.value = _uiState.value.copy(isLoading = false, errorMessage = res.message)
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            requiresPhoneVerification = res.requiresPhoneVerification,
+                            errorMessage = res.message
+                        )
                     }
                     else -> {}
                 }
@@ -195,7 +202,7 @@ class BookingViewModel(
     }
 
     fun clearError() {
-        _uiState.value = _uiState.value.copy(errorMessage = null)
+        _uiState.value = _uiState.value.copy(errorMessage = null, requiresPhoneVerification = false)
     }
 
     companion object {

@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import com.example.cineone.core.auth.SessionManager
 import com.example.cineone.navigation.Screen
 import com.example.cineone.ui.common.QrCodeSkeleton
 import com.example.cineone.ui.theme.*
@@ -67,7 +68,46 @@ fun PaymentScreen(
             navController.popBackStack()
         }
     }
-    BackHandler(enabled = !uiState.isPaid && !uiState.isExpired) {
+    fun cancelAndReturn() {
+        viewModel.cancelPayment {
+            showCancelDialog = false
+            Toast.makeText(context, "Đã hủy giao dịch", Toast.LENGTH_SHORT).show()
+            navigateBackToSeatSelection()
+        }
+    }
+
+    val accessError = uiState.accessError
+    if (accessError != null) {
+        LaunchedEffect(accessError) {
+            if (accessError.requiresPhoneVerification) SessionManager(context).invalidatePhoneVerification()
+        }
+        AlertDialog(
+            onDismissRequest = { if (!uiState.isCancelling) navigateBackToSeatSelection() },
+            containerColor = CineSurfaceCard,
+            title = { Text("Không thể tiếp tục thanh toán", color = CineTextWhite) },
+            text = {
+                Column {
+                    Text(accessError.message, color = CineTextWhite)
+                    uiState.cancelError?.let { Text(it, color = CineError) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { navigateBackToSeatSelection() }, enabled = !uiState.isCancelling) {
+                    Text("Quay lại")
+                }
+            },
+            dismissButton = {
+                if (accessError.requiresPhoneVerification) {
+                    TextButton(onClick = { cancelAndReturn() }, enabled = !uiState.isCancelling) {
+                        Text("Hủy đơn và chọn lại ghế")
+                    }
+                }
+            }
+        )
+        return
+    }
+
+    BackHandler(enabled = !uiState.isPaid && !uiState.isClosed) {
         if (!uiState.isCancelling) {
             showCancelDialog = true
         }
@@ -104,6 +144,30 @@ fun PaymentScreen(
         }
     }
 
+    if (uiState.isClosed) {
+        AlertDialog(
+            onDismissRequest = {},
+            containerColor = CineSurfaceCard,
+            title = {
+                Text(
+                    if (uiState.isCancelled) "Giao dịch đã bị hủy" else "Hết thời gian giữ ghế",
+                    color = CineError, fontWeight = FontWeight.Bold
+                )
+            },
+            text = { Text("Vui lòng kiểm tra vé của bạn nếu đã chuyển khoản hoặc quay lại chọn ghế mới.", color = CineTextWhite) },
+            confirmButton = {
+                Button(
+                    onClick = { navigateBackToSeatSelection() },
+                    colors = ButtonDefaults.buttonColors(containerColor = CineRedPrimary)
+                ) {
+                    Text("Chọn lại ghế")
+                }
+            }
+        )
+        return
+    }
+    if (uiState.isPaid) return
+
     // Format mm:ss cho đồng hồ đếm ngược
     val minutes = uiState.remainingSeconds / 60
     val seconds = uiState.remainingSeconds % 60
@@ -115,7 +179,7 @@ fun PaymentScreen(
                 title = { Text("Quét mã VietQR", color = CineTextWhite, fontWeight = FontWeight.Bold, fontSize = 18.sp) },
                 navigationIcon = {
                     IconButton(onClick = {
-                        if (!uiState.isPaid && !uiState.isExpired && !uiState.isCancelling) {
+                        if (!uiState.isCancelling) {
                             showCancelDialog = true
                         }
                     }) {
@@ -151,7 +215,7 @@ fun PaymentScreen(
                     Icon(Icons.Default.Timer, contentDescription = null, tint = if (uiState.remainingSeconds < 120) CineError else CineWarning)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (uiState.isExpired) "Đã hết thời gian giữ ghế!" else "Thời gian giữ vé: $timerStr",
+                        text = "Thời gian giữ vé: $timerStr",
                         color = if (uiState.remainingSeconds < 120) CineError else CineWarning,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp
@@ -188,7 +252,9 @@ fun PaymentScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         Button(
-                            onClick = { viewModel.initPayment(bookingId, bookingCode, amount, movieTitle) },
+                            onClick = {
+                                viewModel.initPayment(bookingId, bookingCode, amount, movieTitle, cinemaName, startTime, seatNames)
+                            },
                             colors = ButtonDefaults.buttonColors(containerColor = CineRedPrimary)
                         ) {
                             Text("Thử lại", color = CineOnPrimary)
@@ -244,8 +310,7 @@ fun PaymentScreen(
                 }
             }
 
-            // Trạng thái tự động lắng nghe thanh toán Realtime
-            Row(
+            if (!uiState.isLoading && uiState.errorMessage == null) Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 12.dp),
@@ -267,7 +332,7 @@ fun PaymentScreen(
 
             OutlinedButton(
                 onClick = { showCancelDialog = true },
-                enabled = !uiState.isCancelling && !uiState.isPaid,
+                enabled = !uiState.isCancelling,
                 border = BorderStroke(1.dp, CineBorder),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -277,23 +342,6 @@ fun PaymentScreen(
         }
     }
 
-    // Dialog khi hết hạn 10 phút giữ ghế
-    if (uiState.isExpired) {
-        AlertDialog(
-            onDismissRequest = {},
-            containerColor = CineSurfaceCard,
-            title = { Text("Hết thời gian giữ ghế", color = CineError, fontWeight = FontWeight.Bold) },
-            text = { Text("Suất chiếu và ghế đã được giải phóng. Vui lòng quay lại để chọn ghế mới.", color = CineTextWhite) },
-            confirmButton = {
-                Button(
-                    onClick = { navigateBackToSeatSelection() },
-                    colors = ButtonDefaults.buttonColors(containerColor = CineRedPrimary)
-                ) {
-                    Text("Chọn lại ghế")
-                }
-            }
-        )
-    }
     // Dialog xác nhận hủy giao dịch khi bấm Back hoặc Hủy thanh toán
     if (showCancelDialog) {
         AlertDialog(
@@ -301,20 +349,17 @@ fun PaymentScreen(
             containerColor = CineSurfaceCard,
             title = { Text("Hủy thanh toán?", color = CineTextWhite, fontWeight = FontWeight.Bold) },
             text = {
-                Text(
-                    "Nếu thoát bây giờ, mã VietQR sẽ bị hủy trên payOS và ghế bạn chọn sẽ được giải phóng cho người khác.",
-                    color = CineTextGray
-                )
+                Column {
+                    Text(
+                        "Khi hủy thành công, mã VietQR sẽ hết hiệu lực và ghế bạn chọn sẽ được giải phóng.",
+                        color = CineTextGray
+                    )
+                    uiState.cancelError?.let { Text(it, color = CineError) }
+                }
             },
             confirmButton = {
                 Button(
-                    onClick = {
-                        viewModel.cancelPayment {
-                            showCancelDialog = false
-                            Toast.makeText(context, "Đã hủy giao dịch", Toast.LENGTH_SHORT).show()
-                            navigateBackToSeatSelection()
-                        }
-                    },
+                    onClick = { cancelAndReturn() },
                     enabled = !uiState.isCancelling,
                     colors = ButtonDefaults.buttonColors(containerColor = CineRedPrimary)
                 ) {

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.cineone.CineOneApp
 import com.example.cineone.core.common.Resource
+import com.example.cineone.data.dto.payment.PaymentStatusDto
 import com.example.cineone.domain.repository.PaymentRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -31,9 +32,14 @@ data class PaymentUiState(
     val checkoutUrl: String = "",
     val remainingSeconds: Int = 600, // 10 phút giữ ghế
     val isExpired: Boolean = false,
+    val isCancelled: Boolean = false,
     val isPaid: Boolean = false,
+    val accessError: Resource.Error? = null,
+    val cancelError: String? = null,
     val errorMessage: String? = null
-)
+) {
+    val isClosed: Boolean get() = isExpired || isCancelled
+}
 
 class PaymentViewModel(
     private val paymentRepository: PaymentRepository
@@ -44,6 +50,25 @@ class PaymentViewModel(
 
     private var countdownJob: Job? = null
     private var pollingJob: Job? = null
+    private var linkJob: Job? = null
+    private var manualCheckJob: Job? = null
+
+    private fun stopPaymentJobs() {
+        linkJob?.cancel()
+        countdownJob?.cancel()
+        pollingJob?.cancel()
+        manualCheckJob?.cancel()
+    }
+
+    private fun stopIfAccessDenied(error: Resource.Error): Boolean {
+        if (error.status != 401 && error.status != 403 && error.status != 404) return false
+        stopPaymentJobs()
+        _uiState.value = _uiState.value.copy(
+            isLoading = false, isCancelling = false, isExpired = false,
+            qrCode = "", checkoutUrl = "", accessError = error, cancelError = null
+        )
+        return true
+    }
 
     fun initPayment(
         bookingId: Long,
@@ -54,8 +79,12 @@ class PaymentViewModel(
         startTime: String = "",
         seatNames: String = ""
     ) {
-        if (_uiState.value.bookingId == bookingId && _uiState.value.qrCode.isNotBlank()) return
-        _uiState.value = _uiState.value.copy(
+        val current = _uiState.value
+        if (current.bookingId == bookingId && (current.qrCode.isNotBlank() || current.checkoutUrl.isNotBlank()
+                    || current.accessError != null || current.isLoading || current.isClosed || current.isPaid
+                    || current.isCancelling)) return
+        stopPaymentJobs()
+        _uiState.value = PaymentUiState(
             bookingId = bookingId,
             bookingCode = bookingCode,
             amount = amount,
@@ -68,11 +97,10 @@ class PaymentViewModel(
         )
 
         loadPaymentLink(bookingId)
-        startPaymentStatusPolling(bookingId)
     }
 
     private fun loadPaymentLink(bookingId: Long) {
-        viewModelScope.launch {
+        linkJob = viewModelScope.launch {
             paymentRepository.createPaymentLink(bookingId).collect { res ->
                 when (res) {
                     is Resource.Success -> {
@@ -87,15 +115,17 @@ class PaymentViewModel(
                         )
                         if (serverRemaining > 0) {
                             startCountdownTimer()
-                        } else {
-                            pollingJob?.cancel()
+                            if (!_uiState.value.isCancelling) startPaymentStatusPolling(bookingId)
                         }
                     }
                     is Resource.Error -> {
+                        if (stopIfAccessDenied(res)) return@collect
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
                             errorMessage = res.message
                         )
+                        // Đơn đã trả tiền có thể không tạo được link mới khi mở lại màn hình.
+                        if (res.status == 400 && !_uiState.value.isCancelling) checkStatusManually()
                     }
                     else -> {}
                 }
@@ -110,9 +140,10 @@ class PaymentViewModel(
                 delay(1000L)
                 val newSeconds = _uiState.value.remainingSeconds - 1
                 if (newSeconds <= 0) {
-                    _uiState.value = _uiState.value.copy(remainingSeconds = 0, isExpired = true)
+                    val cancelling = _uiState.value.isCancelling
+                    _uiState.value = _uiState.value.copy(remainingSeconds = 0, isExpired = !cancelling)
                     pollingJob?.cancel()
-                    notifyPaymentExpired(_uiState.value.bookingId)
+                    if (!cancelling) notifyPaymentExpired(_uiState.value.bookingId)
                     break
                 } else {
                     _uiState.value = _uiState.value.copy(remainingSeconds = newSeconds)
@@ -124,33 +155,60 @@ class PaymentViewModel(
     private fun notifyPaymentExpired(bookingId: Long) {
         if (bookingId <= 0L) return
         viewModelScope.launch {
-            paymentRepository.cancelPayment(bookingId, expired = true).collect { }
+            paymentRepository.cancelPayment(bookingId, expired = true).collect { res ->
+                if (res is Resource.Error) handleCancelError(res)
+            }
         }
+    }
+
+    private fun handleCancelError(error: Resource.Error): Boolean {
+        if (error.errorCode == "PAYMENT_ALREADY_PAID") {
+            applyPaymentStatus(PaymentStatusDto(isPaid = true))
+            return true
+        }
+        return stopIfAccessDenied(error)
+    }
+
+    private fun applyPaymentStatus(data: PaymentStatusDto) {
+        val current = _uiState.value
+        val status = data.status.uppercase()
+        val bookingStatus = data.bookingStatus.uppercase()
+        val paid = data.isPaid || status == "PAID" || status == "SUCCESS" || bookingStatus == "CONFIRMED"
+        val cancelled = status == "CANCELLED" || bookingStatus == "CANCELLED"
+        val expired = status == "EXPIRED" || bookingStatus == "EXPIRED"
+        if (!paid && !cancelled && !expired) return
+
+        stopPaymentJobs()
+        _uiState.value = current.copy(
+            isLoading = false,
+            isCancelling = false,
+            isPaid = paid,
+            isCancelled = !paid && cancelled,
+            isExpired = !paid && !cancelled && expired,
+            remainingSeconds = 0,
+            qrCode = "",
+            checkoutUrl = "",
+            errorMessage = null,
+            accessError = null,
+            cancelError = null,
+            movieTitle = data.movieTitle.ifBlank { current.movieTitle },
+            cinemaName = data.cinemaName.ifBlank { current.cinemaName },
+            roomName = data.roomName.ifBlank { current.roomName },
+            startTime = data.showtimeStart.ifBlank { current.startTime },
+            seatNames = data.seatCodes.ifBlank { current.seatNames }
+        )
     }
 
     private fun startPaymentStatusPolling(bookingId: Long) {
         pollingJob?.cancel()
         pollingJob = viewModelScope.launch {
-            while (isActive && !_uiState.value.isPaid && !_uiState.value.isExpired) {
-                delay(2000L) // Polling mỗi 2 giây
+            while (isActive && !_uiState.value.isPaid && !_uiState.value.isClosed) {
+                delay(2000L)
                 paymentRepository.getPaymentStatus(bookingId).collect { res ->
-                    if (res is Resource.Success) {
-                        val status = res.data
-                        if (status?.isPaid == true || "PAID".equals(status?.status, true) || "CONFIRMED".equals(status?.bookingStatus, true) || "SUCCESS".equals(status?.status, true)) {
-                            _uiState.value = _uiState.value.copy(
-                                isPaid = true,
-                                movieTitle = status?.movieTitle?.takeIf { it.isNotBlank() } ?: _uiState.value.movieTitle,
-                                cinemaName = status?.cinemaName?.takeIf { it.isNotBlank() } ?: _uiState.value.cinemaName,
-                                roomName = status?.roomName?.takeIf { it.isNotBlank() } ?: _uiState.value.roomName,
-                                startTime = status?.showtimeStart?.takeIf { it.isNotBlank() } ?: _uiState.value.startTime,
-                                seatNames = status?.seatCodes?.takeIf { it.isNotBlank() } ?: _uiState.value.seatNames
-                            )
-                            countdownJob?.cancel()
-                        } else if ("EXPIRED".equals(status?.status, true) || "CANCELLED".equals(status?.status, true)) {
-                            _uiState.value = _uiState.value.copy(remainingSeconds = 0, isExpired = true)
-                            countdownJob?.cancel()
-                            pollingJob?.cancel()
-                        }
+                    when (res) {
+                        is Resource.Success -> applyPaymentStatus(res.data)
+                        is Resource.Error -> stopIfAccessDenied(res)
+                        Resource.Loading -> Unit
                     }
                 }
             }
@@ -158,35 +216,34 @@ class PaymentViewModel(
     }
 
     fun checkStatusManually(onResult: ((Boolean, String) -> Unit)? = null) {
+        _uiState.value.accessError?.let {
+            onResult?.invoke(false, it.message)
+            return
+        }
         val bookingId = _uiState.value.bookingId
         if (bookingId <= 0) {
             onResult?.invoke(false, "Không tìm thấy thông tin đơn hàng")
             return
         }
-        viewModelScope.launch {
+        manualCheckJob?.cancel()
+        manualCheckJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true)
             paymentRepository.getPaymentStatus(bookingId).collect { res ->
                 when (res) {
                     is Resource.Success -> {
                         _uiState.value = _uiState.value.copy(isLoading = false)
-                        val isPaid = res.data?.isPaid == true || "PAID".equals(res.data?.status, true) || "CONFIRMED".equals(res.data?.bookingStatus, true)
-                        if (isPaid) {
-                            val data = res.data
-                            _uiState.value = _uiState.value.copy(
-                                isPaid = true,
-                                movieTitle = data?.movieTitle?.takeIf { it.isNotBlank() } ?: _uiState.value.movieTitle,
-                                cinemaName = data?.cinemaName?.takeIf { it.isNotBlank() } ?: _uiState.value.cinemaName,
-                                roomName = data?.roomName?.takeIf { it.isNotBlank() } ?: _uiState.value.roomName,
-                                startTime = data?.showtimeStart?.takeIf { it.isNotBlank() } ?: _uiState.value.startTime,
-                                seatNames = data?.seatCodes?.takeIf { it.isNotBlank() } ?: _uiState.value.seatNames
-                            )
-                            countdownJob?.cancel()
-                            onResult?.invoke(true, "Thanh toán thành công")
-                        } else {
-                            onResult?.invoke(false, "Hệ thống chưa nhận được tiền thanh toán. Vui lòng thử lại sau ít phút.")
+                        applyPaymentStatus(res.data)
+                        val state = _uiState.value
+                        val message = when {
+                            state.isPaid -> "Thanh toán thành công"
+                            state.isCancelled -> "Giao dịch đã bị hủy."
+                            state.isExpired -> "Đã hết thời gian giữ ghế."
+                            else -> "Hệ thống chưa nhận được tiền thanh toán. Vui lòng thử lại sau ít phút."
                         }
+                        onResult?.invoke(state.isPaid, message)
                     }
                     is Resource.Error -> {
+                        stopIfAccessDenied(res)
                         _uiState.value = _uiState.value.copy(isLoading = false)
                         onResult?.invoke(false, res.message ?: "Chưa nhận được giao dịch")
                     }
@@ -199,31 +256,34 @@ class PaymentViewModel(
     }
 
     fun cancelPayment(onFinished: () -> Unit) {
-        val bookingId = _uiState.value.bookingId
-        if (bookingId <= 0L || _uiState.value.isPaid) {
-            onFinished()
-            return
-        }
-        countdownJob?.cancel()
+        val state = _uiState.value
+        val bookingId = state.bookingId
+        if (bookingId <= 0L || state.isPaid || state.isClosed || state.isCancelling) return
+        if (state.accessError != null && !state.accessError.requiresPhoneVerification) return
+        _uiState.value = state.copy(isCancelling = true, cancelError = null, isLoading = linkJob?.isActive == true)
         pollingJob?.cancel()
+        manualCheckJob?.cancel()
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isCancelling = true)
             paymentRepository.cancelPayment(bookingId, expired = false).collect { res ->
                 when (res) {
-                    is Resource.Success, is Resource.Error -> {
+                    is Resource.Success -> {
+                        stopPaymentJobs()
                         _uiState.value = _uiState.value.copy(isCancelling = false)
                         onFinished()
+                    }
+                    is Resource.Error -> {
+                        if (!handleCancelError(res)) {
+                            val expired = _uiState.value.remainingSeconds <= 0
+                            _uiState.value = _uiState.value.copy(
+                                isCancelling = false, cancelError = res.message, isExpired = expired
+                            )
+                            if (!expired && countdownJob?.isActive == true) startPaymentStatusPolling(bookingId)
+                        }
                     }
                     else -> {}
                 }
             }
         }
-    }
-
-    override fun onCleared() {
-        super.onCleared()
-        countdownJob?.cancel()
-        pollingJob?.cancel()
     }
 
     companion object {

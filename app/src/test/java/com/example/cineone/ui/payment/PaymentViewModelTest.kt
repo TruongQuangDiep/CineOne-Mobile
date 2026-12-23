@@ -6,7 +6,9 @@ import com.example.cineone.data.dto.payment.PaymentStatusDto
 import com.example.cineone.domain.repository.PaymentRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -22,19 +24,29 @@ import org.junit.Before
 import org.junit.Test
 
 private class FakePaymentRepository : PaymentRepository {
+    var linkError: Resource.Error? = null
+    var statusError: Resource.Error? = null
+    var cancelError: Resource.Error? = null
+    var cancelDelayMillis = 0L
+    var statusCalls = 0
     var linkResponse: PaymentLinkResponseDto = PaymentLinkResponseDto()
     var statusResponse: PaymentStatusDto = PaymentStatusDto()
     val cancelCalls = mutableListOf<Pair<Long, Boolean>>()
 
     override fun createPaymentLink(bookingId: Long): Flow<Resource<PaymentLinkResponseDto>> =
-        flowOf(Resource.Success(linkResponse))
+        flowOf(linkError ?: Resource.Success(linkResponse))
 
-    override fun getPaymentStatus(bookingId: Long): Flow<Resource<PaymentStatusDto>> =
-        flowOf(Resource.Success(statusResponse))
+    override fun getPaymentStatus(bookingId: Long): Flow<Resource<PaymentStatusDto>> {
+        statusCalls++
+        return flowOf(statusError ?: Resource.Success(statusResponse))
+    }
 
     override fun cancelPayment(bookingId: Long, expired: Boolean): Flow<Resource<Unit>> {
         cancelCalls.add(bookingId to expired)
-        return flowOf(Resource.Success(Unit))
+        return flow {
+            delay(cancelDelayMillis)
+            emit(cancelError ?: Resource.Success(Unit))
+        }
     }
 }
 
@@ -51,6 +63,191 @@ class PaymentViewModelTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun rejectedLink_manualStatusClosesExpiredAndCancelledBookingsWithoutRetry() = runTest(testDispatcher) {
+        for (status in listOf("EXPIRED", "CANCELLED")) {
+            val repo = FakePaymentRepository().apply {
+                linkError = Resource.Error("Không thể tạo link", status = 400)
+                statusResponse = PaymentStatusDto(status = status)
+            }
+            val vm = PaymentViewModel(repo)
+            vm.initPayment(10L, "CNE10", 85000L, "Mai")
+            runCurrent()
+            val state = vm.uiState.value
+            assertTrue(state.isClosed)
+            assertEquals(status == "EXPIRED", state.isExpired)
+            assertEquals(status == "CANCELLED", state.isCancelled)
+            assertEquals(0, state.remainingSeconds)
+            assertEquals(null, state.errorMessage)
+            assertFalse(state.isLoading)
+            vm.initPayment(10L, "CNE10", 85000L, "Mai")
+            advanceTimeBy(610_000L)
+            assertEquals(1, repo.statusCalls)
+            assertTrue(repo.cancelCalls.isEmpty())
+        }
+    }
+
+    @Test
+    fun manualCheck_closesActivePaymentAndStopsPollingAndExpiry() = runTest(testDispatcher) {
+        val repo = FakePaymentRepository().apply {
+            linkResponse = PaymentLinkResponseDto(qrCode = "qr", checkoutUrl = "url", remainingSeconds = 5)
+            statusResponse = PaymentStatusDto(bookingStatus = "CANCELLED")
+        }
+        val vm = PaymentViewModel(repo)
+        vm.initPayment(10L, "CNE10", 85000L, "Mai")
+        runCurrent()
+        var message = ""
+        vm.checkStatusManually { paid, text ->
+            assertFalse(paid)
+            message = text
+        }
+        advanceTimeBy(10_000L)
+        assertEquals("Giao dịch đã bị hủy.", message)
+        assertTrue(vm.uiState.value.isCancelled)
+        assertEquals("", vm.uiState.value.qrCode)
+        assertEquals("", vm.uiState.value.checkoutUrl)
+        assertEquals(1, repo.statusCalls)
+        assertTrue(repo.cancelCalls.isEmpty())
+    }
+
+    @Test
+    fun manualCheck_recognizesSuccessAndPreservesTicketDetails() = runTest(testDispatcher) {
+        val repo = FakePaymentRepository().apply {
+            statusResponse = PaymentStatusDto(status = "SUCCESS", roomName = "P1")
+        }
+        val vm = PaymentViewModel(repo)
+        vm.initPayment(10L, "CNE10", 85000L, "Mai")
+        runCurrent()
+        vm.checkStatusManually()
+        advanceTimeBy(10_000L)
+        assertTrue(vm.uiState.value.isPaid)
+        assertEquals("P1", vm.uiState.value.roomName)
+        assertEquals("Mai", vm.uiState.value.movieTitle)
+        assertEquals(1, repo.statusCalls)
+    }
+
+    @Test
+    fun paymentReceivedDuringCancelOrTimeout_showsPaidInsteadOfCancellation() = runTest(testDispatcher) {
+        for (expired in listOf(false, true)) {
+            val repo = FakePaymentRepository().apply {
+                linkResponse = PaymentLinkResponseDto(qrCode = "qr", remainingSeconds = 1)
+                cancelError = Resource.Error("Đã thanh toán", status = 400, errorCode = "PAYMENT_ALREADY_PAID")
+            }
+            val vm = PaymentViewModel(repo)
+            vm.initPayment(10L, "CNE10", 85000L, "Mai")
+            runCurrent()
+            if (!expired) vm.cancelPayment { error("Không được báo hủy thành công") }
+            advanceTimeBy(5_000L)
+            assertEquals(listOf(10L to expired), repo.cancelCalls)
+            assertTrue(vm.uiState.value.isPaid)
+            assertFalse(vm.uiState.value.isClosed)
+            assertFalse(vm.uiState.value.isCancelling)
+            assertEquals(0, repo.statusCalls)
+        }
+    }
+
+    @Test
+    fun deniedLink_neverPollsOrAutoCancels() = runTest(testDispatcher) {
+        val repo = FakePaymentRepository().apply {
+            linkError = Resource.Error("Không có quyền", status = 403)
+        }
+        val vm = PaymentViewModel(repo)
+        vm.initPayment(10L, "CNE10", 85000L, "Mai")
+        advanceTimeBy(610_000L)
+        vm.checkStatusManually()
+        vm.cancelPayment { error("Không thể hủy đơn của người khác") }
+        runCurrent()
+        assertEquals(403, vm.uiState.value.accessError?.status)
+        assertFalse(vm.uiState.value.isLoading)
+        assertEquals(0, repo.statusCalls)
+        assertTrue(repo.cancelCalls.isEmpty())
+    }
+
+    @Test
+    fun phoneVerificationRequired_stopsPollingButOwnerCanCancel() = runTest(testDispatcher) {
+        val repo = FakePaymentRepository().apply {
+            linkError = Resource.Error("Xác thực SĐT", status = 403, errorCode = "PHONE_VERIFICATION_REQUIRED")
+        }
+        val vm = PaymentViewModel(repo)
+        vm.initPayment(10L, "CNE10", 85000L, "Mai")
+        advanceTimeBy(5_000L)
+        assertTrue(vm.uiState.value.accessError?.requiresPhoneVerification == true)
+        assertEquals(0, repo.statusCalls)
+        var cancelled = false
+        vm.cancelPayment { cancelled = true }
+        runCurrent()
+        assertTrue(cancelled)
+    }
+
+    @Test
+    fun unauthorizedPoll_clearsQrAndStopsCountdown() = runTest(testDispatcher) {
+        val repo = FakePaymentRepository().apply {
+            linkResponse = PaymentLinkResponseDto(qrCode = "qr", checkoutUrl = "url", remainingSeconds = 10)
+            statusError = Resource.Error("Hết phiên", status = 401)
+        }
+        val vm = PaymentViewModel(repo)
+        vm.initPayment(10L, "CNE10", 85000L, "Mai")
+        advanceTimeBy(20_000L)
+        assertEquals(1, repo.statusCalls)
+        assertTrue(repo.cancelCalls.isEmpty())
+        val state = vm.uiState.value
+        assertEquals(401, state.accessError?.status)
+        assertEquals("", state.qrCode)
+        assertEquals("", state.checkoutUrl)
+        assertFalse(state.isExpired)
+    }
+
+    @Test
+    fun forbiddenCancel_doesNotReportSuccessOrContinuePolling() = runTest(testDispatcher) {
+        val repo = FakePaymentRepository().apply {
+            cancelError = Resource.Error("Không có quyền", status = 403)
+        }
+        val vm = PaymentViewModel(repo)
+        vm.initPayment(10L, "CNE10", 85000L, "Mai")
+        runCurrent()
+        vm.cancelPayment { error("Không được thông báo thành công") }
+        advanceTimeBy(10_000L)
+        assertEquals(403, vm.uiState.value.accessError?.status)
+        assertFalse(vm.uiState.value.isCancelling)
+        assertEquals(0, repo.statusCalls)
+    }
+
+    @Test
+    fun pendingCancellation_doesNotSendAnotherRequestWhenCountdownEnds() = runTest(testDispatcher) {
+        val repo = FakePaymentRepository().apply {
+            linkResponse = PaymentLinkResponseDto(qrCode = "qr", remainingSeconds = 1)
+            cancelDelayMillis = 1500
+        }
+        val vm = PaymentViewModel(repo)
+        vm.initPayment(10L, "CNE10", 85000L, "Mai")
+        runCurrent()
+        var completed = 0
+        vm.cancelPayment { completed++ }
+        vm.cancelPayment { completed++ }
+        advanceTimeBy(2_000L)
+        assertEquals(listOf(10L to false), repo.cancelCalls)
+        assertEquals(1, completed)
+        assertFalse(vm.uiState.value.isExpired)
+    }
+
+    @Test
+    fun transientCancelError_keepsCheckingAndAllowsRetry() = runTest(testDispatcher) {
+        val repo = FakePaymentRepository().apply { cancelError = Resource.Error("Mất kết nối") }
+        val vm = PaymentViewModel(repo)
+        vm.initPayment(10L, "CNE10", 85000L, "Mai")
+        runCurrent()
+        var cancelled = false
+        vm.cancelPayment { cancelled = true }
+        advanceTimeBy(2_100L)
+        assertFalse(cancelled)
+        assertEquals(1, repo.statusCalls)
+        assertEquals("Mất kết nối", vm.uiState.value.cancelError)
+        repo.cancelError = null
+        vm.cancelPayment { cancelled = true }
+        runCurrent()
+        assertTrue(cancelled)
     }
 
     @Test

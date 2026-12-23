@@ -1,6 +1,7 @@
 package com.example.cineone.ui.booking
 
 import com.example.cineone.core.common.Resource
+import com.example.cineone.data.dto.ApiResponseDto
 import com.example.cineone.domain.model.Booking
 import com.example.cineone.domain.model.Voucher
 import com.example.cineone.domain.repository.BookingRepository
@@ -16,6 +17,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -73,6 +75,33 @@ class BookingViewModelTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun phoneOtp_requiresExactlySixAsciiDigits() {
+        assertTrue(isValidPhoneOtp("012345"))
+        for (value in listOf("", "1234", "12345", "1234567", "12345a", "12 345", "１２３４５６")) {
+            assertFalse(value, isValidPhoneOtp(value))
+        }
+    }
+
+    @Test
+    fun onlyPhoneVerificationErrorReopensOtpAndNeverNavigatesToPayment() = runTest(testDispatcher) {
+        val repo = FakeBookingRepo()
+        val vm = BookingViewModel(repo, FakeBookingVoucherRepo(), selectedSeatIdsProvider = { listOf(1L) })
+        repo.createResult = ApiResponseDto<Unit>(
+            success = false, status = 403, errorCode = "PHONE_VERIFICATION_REQUIRED", message = "Xác thực SĐT"
+        ).toError("Lỗi")
+        vm.confirmBooking { error("Chưa xác thực") }
+        runCurrent()
+        assertTrue(vm.uiState.value.requiresPhoneVerification)
+        assertEquals("Xác thực SĐT", vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.createdBooking)
+        vm.clearError()
+        repo.createResult = Resource.Error("Không có quyền", status = 403)
+        vm.confirmBooking { error("Không có quyền") }
+        runCurrent()
+        assertTrue(!vm.uiState.value.requiresPhoneVerification)
     }
 
     @Test
