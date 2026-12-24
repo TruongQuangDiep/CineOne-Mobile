@@ -183,9 +183,7 @@ Project chưa cấu hình ký release tự động trong Gradle; chạy `assembl
 
 ## CI/CD
 
-Repository Mobile hiện chưa có pipeline CI/CD.
-
-Unit test, build và ký APK được thực hiện thủ công. Pipeline GitHub Actions của repo Backend/Web Admin không áp dụng cho repository Mobile.
+Repository Mobile đã có pipeline CI chạy trên GitHub Actions (`.github/workflows/android-ci.yml`).
 
 ## Quy trình đóng góp
 
@@ -197,3 +195,22 @@ Unit test, build và ký APK được thực hiện thủ công. Pipeline GitHub
 6. Xuất APK từ phiên bản mã nguồn đã được thống nhất.
 
 Không commit mật khẩu, keystore hoặc cấu hình riêng của máy phát triển.
+
+## CI Mobile trên GitHub Actions
+
+Workflow: `.github/workflows/android-ci.yml`.
+
+Pipeline chạy khi push, tạo/cập nhật Pull Request vào `main`
+hoặc kích hoạt thủ công trên GitHub Actions.
+
+Các bước chính:
+
+- Chuẩn bị JDK 21 và Android SDK theo cấu hình dự án.
+- Chạy `:app:testDebugUnitTest`.
+- Build APK debug bằng `:app:assembleDebug`.
+- Lưu báo cáo unit test và APK debug trong Artifacts, giữ 7 ngày.
+
+Pipeline hiện chưa chạy Android Lint, kiểm thử giao diện trên
+máy ảo hoặc tự ký/phát hành APK release.
+
+Bản APK release 1.2 đã bàn giao được giữ nguyên.
