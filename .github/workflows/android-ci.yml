@@ -1,0 +1,67 @@
+name: CineOne Mobile CI
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    name: Kiem thu va build APK debug
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Lay ma nguon
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Cai JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Cai Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Cai SDK theo cau hinh du an
+        run: |
+          sdkmanager "platforms;android-37.1" "build-tools;37.0.0"
+
+      - name: Cap quyen chay Gradle Wrapper
+        run: chmod +x gradlew
+
+      - name: Chay unit test va build APK debug
+        run: |
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug \
+            --no-daemon --stacktrace
+
+      - name: Luu bao cao unit test
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mobile-unit-test-results-${{ github.run_number }}
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Luu APK debug
+        uses: actions/upload-artifact@v7
+        with:
+          name: CineOne-debug-${{ github.run_number }}
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
