@@ -47,15 +47,78 @@ Thông số được cấu hình trong `app/build.gradle.kts`.
 
 ## Chuẩn bị môi trường
 
-- Android Studio hỗ trợ cấu hình Android Gradle Plugin của dự án.
-- JDK 21.
-- Android SDK theo cấu hình Gradle.
-- Máy ảo hoặc thiết bị Android API 26 trở lên.
-- Kết nối Internet để tải thư viện và truy cập Backend.
+### Phiên bản công cụ
 
-Mở thư mục gốc repository bằng Android Studio và chờ Gradle Sync hoàn tất.
+| Thành phần | Phiên bản/cấu hình |
+|---|---|
+| JDK chạy Gradle | 21 |
+| Gradle | 9.4.1, dùng Gradle Wrapper trong repository |
+| Android SDK Platform | Android 37.1, package `platforms;android-37.1` |
+| Android SDK Build-Tools | 37.0.0 |
+| Android tối thiểu để cài ứng dụng | Android 8.0, API 26 |
+| Target SDK | API 36 |
 
-`local.properties` chứa đường dẫn Android SDK riêng trên máy và không được commit.
+JDK 21 được khai báo trong `gradle/gradle-daemon-jvm.properties`.
+Không cần cài Gradle riêng hoặc thay phiên bản Wrapper.
+
+Cần kết nối Internet để tải SDK, JDK và các thư viện trong lần build đầu.
+
+### Cài Android SDK bằng Android Studio
+
+1. Cài Android Studio tương thích với Android Gradle Plugin của dự án.
+2. Mở SDK Manager.
+3. Bật Show Package Details, cài SDK Platform tương ứng Android 37.1.
+4. Trong SDK Tools, cài Android SDK Build-Tools 37.0.0,
+   Android SDK Platform-Tools và Android SDK Command-line Tools.
+5. Chấp nhận giấy phép của các thành phần được cài.
+6. Ghi lại Android SDK Location.
+
+Có thể cài các package bằng `sdkmanager` nếu công cụ đã nằm trong PATH:
+
+```powershell
+sdkmanager "platforms;android-37.1" "build-tools;37.0.0" "platform-tools"
+sdkmanager --licenses
+```
+
+Nếu PowerShell không nhận `sdkmanager`, dùng đường dẫn đầy đủ tới
+`cmdline-tools/latest/bin/sdkmanager.bat` bên trong thư mục Android SDK.
+
+### Khai báo đường dẫn SDK trên Windows
+
+Tạo file `local.properties` tại thư mục gốc repository nếu Android Studio
+chưa tự tạo. Ví dụ:
+
+```properties
+sdk.dir=C:/Users/TEN_NGUOI_DUNG/AppData/Local/Android/Sdk
+```
+
+Thay đường dẫn bằng Android SDK Location thực tế của máy.
+Dùng dấu `/` như ví dụ để tránh lỗi ký tự escape.
+
+`local.properties` là cấu hình riêng của máy, không commit lên GitHub.
+
+Trong Android Studio, kiểm tra Gradle JDK ở:
+Settings → Build, Execution, Deployment → Build Tools → Gradle.
+Chọn JDK 21.
+
+Mở thư mục gốc repository và chờ Gradle Sync hoàn tất.
+
+### Kiểm tra cấu hình trước khi build
+
+Chạy tại thư mục gốc repository:
+
+```powershell
+java -version
+.\gradlew.bat --version
+Test-Path .\app\google-services.json
+```
+
+`google-services.json` là cấu hình Firebase Android phía client.
+Nếu thiếu, cần nhận đúng cấu hình cho application ID `com.example.cineone`
+từ người quản lý dự án Firebase; không thay bằng service account của Backend.
+
+Unit test JVM và build APK debug không cần khởi động máy ảo.
+Máy ảo hoặc điện thoại chỉ cần khi chạy ứng dụng và kiểm thử thiết bị.
 
 ## Cấu hình Backend
 
@@ -155,6 +218,50 @@ Cài đúng APK release sẽ bàn giao rồi kiểm tra:
 7. Thanh toán thành công, nhận vé và xem lại thông tin vé.
 
 Unit test hoặc build thành công không thay thế kiểm tra thực tế APK release.
+
+### Lưu minh chứng của một lượt kiểm chứng
+
+Chạy tại thư mục gốc repository. Các lệnh sau lưu kết quả ra thư mục riêng
+bên ngoài repository:
+
+```powershell
+$evidenceDir = Join-Path (Split-Path (Get-Location).Path -Parent) `
+    ("CineOne-Mobile-evidence-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+New-Item -ItemType Directory -Path $evidenceDir | Out-Null
+
+Get-Date -Format o | Set-Content "$evidenceDir\environment.txt"
+git rev-parse HEAD | Add-Content "$evidenceDir\environment.txt"
+git status --short | Add-Content "$evidenceDir\environment.txt"
+java -version *>> "$evidenceDir\environment.txt"
+.\gradlew.bat --version *>> "$evidenceDir\environment.txt"
+
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug `
+    --rerun-tasks --no-build-cache --stacktrace `
+    *> "$evidenceDir\mobile-test-build.log"
+$buildExitCode = $LASTEXITCODE
+"ExitCode=$buildExitCode" | Add-Content "$evidenceDir\environment.txt"
+
+if (Test-Path .\app\build\test-results\testDebugUnitTest) {
+    Copy-Item .\app\build\test-results\testDebugUnitTest `
+        "$evidenceDir\unit-test-xml" -Recurse
+}
+if (Test-Path .\app\build\reports\tests\testDebugUnitTest) {
+    Copy-Item .\app\build\reports\tests\testDebugUnitTest `
+        "$evidenceDir\unit-test-html" -Recurse
+}
+
+Get-Content "$evidenceDir\mobile-test-build.log" -Tail 40
+```
+
+Đối chiếu exit code và nội dung log trước khi kết luận thành công.
+Nếu working tree có thay đổi, cần ghi rõ chúng; SHA một mình chưa mô tả
+đầy đủ mã nguồn được kiểm thử.
+
+Lượt chạy mới được ghi nhận riêng theo ngày và SHA, không thay thế log
+của các lượt chạy trước. Kiểm tra log trước khi chia sẻ để loại bỏ
+thông tin bí mật nếu có.
+
+Build APK debug không thay đổi tệp APK release 1.2 đã bàn giao.
 
 ## Xuất APK release có ký
 
